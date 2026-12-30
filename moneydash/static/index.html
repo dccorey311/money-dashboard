@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14181f">
+<title>Money</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="nav" id="nav" hidden>
+  <div class="inner">
+    <a class="logo" href="#overview" aria-label="Money, overview"><img src="/static/icon.svg" alt="" width="28" height="28"></a>
+    <nav aria-label="Main">
+      <a href="#overview">Overview</a>
+      <a href="#transactions">Transactions</a>
+      <a href="#spending">Spending</a>
+      <a href="#investments">Investments</a>
+      <a href="#accounts">Accounts</a>
+    </nav>
+    <button id="out" type="button">Sign out</button>
+  </div>
+</header>
+<div class="sub" id="sub" hidden><div class="inner"><span id="status" role="status"></span><button id="sync" type="button">Update now</button></div></div>
+<main class="inner body" id="page" tabindex="-1"></main>
+<footer><div class="inner">Reads your accounts and keeps records. It can't move money or place trades.</div></footer>
+<div id="toast" role="status" hidden></div>
+<div id="tip" hidden></div>
+</body>
+</html>

@@ -1,0 +1,99 @@
+"""Made-up accounts for trying the app out. They go through the same code as real ones."""
+from __future__ import annotations
+
+import random
+from datetime import date, timedelta
+from pathlib import Path
+
+from . import importer, snaptrade
+from .reports import month_start
+from .store import Store
+
+HOLDINGS = [("FXAIX", "Example 500 Index Fund", "mutualfund", 180.0, 214.0, 151.2), ("VTI", "Example Total Market ETF", "etf", 62.0, 331.5, 244.1),
+            ("AAPL", "Example Phone Maker", "stock", 45.0, 262.3, 171.9), ("ELF", "Example Cosmetics", "stock", 60.0, 81.4, 109.7),
+            ("CELH", "Example Drinks", "stock", 110.0, 47.2, 38.6), ("SCHD", "Example Dividend ETF", "etf", 210.0, 28.4, 25.9)]
+
+
+class FakeSnapTrade(snaptrade.SnapTrade):
+    def __init__(self, today: date):
+        self.today = today
+
+    def get(self, path: str, **_):
+        if path == "/authorizations":
+            return [{"id": "c1", "disabled": False, "brokerage": {"display_name": "Fidelity"}}]
+        if path == "/accounts/all":
+            return {"results": [{"id": i, "kind": "investment", "connection_id": "c1", "display_name": n, "masked_account_number": m,
+                                 "is_paper": False, "net_value": None} for i, n, m in (("a1", "Brokerage", "****4417"), ("a2", "Roth IRA", "****9023"))]}
+        first = "/a1/" in path
+        mine = HOLDINGS[:4] if first else HOLDINGS[4:] + HOLDINGS[1:2]
+        cash = 2315.40 if first else 640.12
+        if path.endswith("/balances/v2"):
+            worth = sum(u * p for _, _, _, u, p, _ in mine) + cash
+            return {"net_value": {"amount": f"{worth:.2f}", "currency": "USD"}, "cash": [{"currency": "USD", "amount": f"{cash:.2f}"}]}
+        if path.endswith("/positions/all"):
+            rows = [{"instrument": {"kind": k, "raw_symbol": s, "symbol": s, "description": n}, "units": str(u), "price": str(p),
+                     "cost_basis": str(c), "currency": "USD"} for s, n, k, u, p, c in mine]
+            return {"results": rows + [{"instrument": {"kind": "mutualfund", "raw_symbol": "SPAXX", "description": "Example money market"},
+                                        "units": str(cash), "price": "1", "cost_basis": "1", "currency": "USD", "cash_equivalent": True}]}
+        rows = []
+        for back in range(12):
+            d = month_start(self.today, back) + timedelta(days=14)
+            if d <= self.today:
+                rows.append((d, "DIVIDEND", "Dividend received", (31 if first else 22) + (d.month % 3 == 0) * 74.15))
+                if not first:
+                    rows.append((d, "CONTRIBUTION", "Cash contribution", 300))
+        data = [{"transaction_id": f"{path}{d}{t}", "type": t, "date": f"{d}T00:00:00Z", "description": n, "instrument": None, "amount": str(a)}
+                for d, t, n, a in rows]
+        return {"data": data, "pagination": {"offset": 0, "limit": 1000, "total": len(data)}}
+
+
+def _statement(kind: str, number: str, rows: list[tuple[date, str, float]], balance: float, today: date) -> str:
+    items = "".join(f"<STMTTRN><TRNTYPE>OTHER<DTPOSTED>{d:%Y%m%d}<TRNAMT>{a:.2f}<FITID>{number}{i}<NAME>{n}</STMTTRN>" for i, (d, n, a) in enumerate(rows))
+    tag, top = ("CCSTMTRS", "CCACCTFROM") if kind == "credit" else ("STMTRS", "BANKACCTFROM")
+    return (f"<OFX><{tag}><{top}><ACCTID>{number}</{top}><BANKTRANLIST>{items}</BANKTRANLIST>"
+            f"<LEDGERBAL><BALAMT>{balance:.2f}<DTASOF>{today:%Y%m%d}</LEDGERBAL></{tag}></OFX>")
+
+
+def build(path: Path, today: date | None = None) -> None:
+    today = today or date.today()
+    path.unlink(missing_ok=True)
+    store, dice = Store(path), random.Random(7)
+    checking, card = [], []
+    for back in range(13, -1, -1):
+        m = month_start(today, back)
+        day = lambda n: m + timedelta(days=n - 1)
+        checking += [(day(1), "RENT EXAMPLE APARTMENTS", -1850), (day(4), "SO CAL EDISON BILL PMT", -dice.uniform(70, 145)),
+                     (day(6), "SOCALGAS", -dice.uniform(22, 60)), (day(5), "PAYROLL EXAMPLE CO DIR DEP", 2410), (day(20), "PAYROLL EXAMPLE CO DIR DEP", 2410),
+                     (day(16), "FID BKG SVC MONEYLINE", -300), (day(12), "SPECTRUM INTERNET", -69.99 if back > 3 else -79.99),
+                     (day(22), "ATM WITHDRAWAL", -60), (day(18), "GEICO INSURANCE", -128.4)]
+        spent = [(day(3), "NETFLIX.COM", -17.99), (day(9), "SPOTIFY USA", -11.99), (day(14), "24 HOUR FITNESS", -45.99)]
+        for name, low, high, times in (("TRADER JOES #0{}", 28, 95, 4), ("VONS #2{}", 18, 120, 3), ("CHEVRON 00{}", 34, 62, 3), ("CHIPOTLE {}", 11, 26, 4),
+                                       ("STARBUCKS STORE {}", 5, 13, 5), ("AMAZON MKTPL*{}", 9, 140, 4), ("TARGET 000{}", 15, 90, 2), ("CORNER SHOP {}", 6, 30, 2)):
+            spent += [(day(dice.randint(1, 28)), name.format(dice.randint(100, 999)), -dice.uniform(low, high)) for _ in range(times)]
+        card += spent
+        if back:
+            owed = round(-sum(a for d, _, a in spent if d <= today), 2)
+            n = month_start(m, -1) + timedelta(days=7)
+            checking.append((n, "CREDIT CARD PAYMENT", -owed))
+            card.append((n, "PAYMENT THANK YOU", owed))
+    keep = lambda rows: sorted(((d, n, round(a, 2)) for d, n, a in rows if d <= today), key=lambda r: r[0])
+    checking, card = keep(checking), keep(card)
+    for kind, number, name, rows, balance in (("bank", "00001182", "Checking", checking, 4215.33), ("credit", "00007741", "Rewards card", card, None)):
+        balance = round(sum(a for _, _, a in rows), 2) if balance is None else balance
+        with store.db as db:
+            aid = db.execute("INSERT INTO accounts(source,name,institution,kind,mask) VALUES('file',?,'Example Credit Union',?,?)", (name, kind, number[-4:])).lastrowid
+        importer.save(store, aid, importer.read(_statement(kind, number, rows, balance, today))[0])
+    with store.db as db:
+        aid = db.execute("INSERT INTO accounts(source,name,kind) VALUES('manual','Car','property')").lastrowid
+        store.set_balance(aid, (today - timedelta(days=430)).isoformat(), 1450000)
+        store.set_balance(aid, (today - timedelta(days=60)).isoformat(), 1290000)
+        for c, a in (("Groceries", 55000), ("Dining", 15000), ("Shopping", 30000), ("Gas & fuel", 16000)):
+            db.execute("INSERT INTO budgets VALUES(?,?)", (c, a))
+    snaptrade.sync(store, FakeSnapTrade(today), today)
+    with store.db:
+        for a in store.all("SELECT b.account_id id, b.amount FROM balances b JOIN accounts a ON a.id=b.account_id WHERE a.source='snaptrade'"):
+            worth = a["amount"]
+            for back in range(1, 400):
+                worth = round(worth * (1 - dice.gauss(0.0006, 0.007)))
+                store.set_balance(a["id"], (today - timedelta(days=back)).isoformat(), worth)
+    store.close()

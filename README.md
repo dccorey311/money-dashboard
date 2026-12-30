@@ -1,0 +1,64 @@
+# Money
+
+A private dashboard for net worth, spending, budgets, repeating payments and investments. It reads accounts and keeps
+records. It can't move money or place trades.
+
+- **Fidelity** comes from [SnapTrade](https://snaptrade.com/personal) with a free personal key. SnapTrade refreshes accounts
+  about once a day. The app checks every six hours.
+- **Wescom** isn't offered by SnapTrade, so it comes from files you download from online banking: QFX, OFX or CSV.
+- **Anything else**, like a car, a house or a loan, can be entered by hand.
+
+## Try it with made-up data
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt pytest pytest-xdist
+.\.venv\Scripts\python -m moneydash.web demo
+```
+
+Open http://localhost:8091. The demo has no password, takes no real files, and only answers on this PC.
+
+## Set up SnapTrade
+
+1. Make a personal account at https://dashboard.snaptrade.com/signup and turn on two-factor sign-in.
+2. Connect Fidelity in that dashboard. Choose read-only if it asks.
+3. Create a personal API key at https://dashboard.snaptrade.com/api-key. It gives you a client ID and a consumer key.
+
+## Run it in Portainer
+
+The image is private, so Portainer needs to be allowed to download it:
+
+1. On GitHub, create a classic personal access token with only the `read:packages` permission.
+2. In Portainer, open **Registries**, add a **Custom registry** with the address `ghcr.io`, your GitHub user name, and that token.
+3. Create a stack from `docker-compose.yml`. Add `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY` as environment variables.
+4. Open the container's log and copy the setup code.
+5. Open `http://your-server:8091`, enter the code and choose a password.
+
+To update later, use **Pull and redeploy**.
+
+Forgot the password? In Portainer, open the container's console and run `python -m moneydash.web reset-password`.
+
+## Keeping it safe
+
+- Don't open port 8091 to the internet. To use it away from home, connect through a VPN such as Tailscale.
+- On plain `http://`, the password crosses your home network unencrypted. With an https address in front, set `HTTPS_ONLY` to `1`.
+- The SnapTrade key stays in Portainer's settings and is never saved in the app's database.
+- The database (`money.sqlite3` in the `money-data` volume) isn't encrypted. Protect any backups of it.
+
+## How the figures work
+
+- **Bank and card balances** start from the latest balance in a file and add the transactions after it. If the balances in two
+  files don't agree with the transactions between them, the Accounts page says so.
+- **Investment history** starts the day SnapTrade is connected. Earlier values aren't filled in.
+- **Transfers** between your own accounts don't count as income or spending.
+- **Categories** come from keywords. Change one and the app offers to do the same for everything from that payee.
+- **Repeating payments** are found by pattern and can be wrong.
+- **Bonds and futures** show no value of their own, because SnapTrade doesn't say how their prices are quoted. They still count
+  in the account's balance.
+- Accounts in other currencies are listed but left out of the totals.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python -m pytest -q -n 4
+```

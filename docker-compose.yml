@@ -1,0 +1,26 @@
+services:
+  money-dashboard:
+    image: ghcr.io/dccorey311/money-dashboard:latest
+    pull_policy: always
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${MONEY_PORT:-8091}:8091"
+    environment:
+      TZ: ${TZ:-America/Los_Angeles}
+      SNAPTRADE_CLIENT_ID: ${SNAPTRADE_CLIENT_ID:-}
+      SNAPTRADE_CONSUMER_KEY: ${SNAPTRADE_CONSUMER_KEY:-}
+      # Set to 1 only if you open the app through an https:// address.
+      HTTPS_ONLY: ${HTTPS_ONLY:-0}
+    volumes:
+      - money-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  money-data:
