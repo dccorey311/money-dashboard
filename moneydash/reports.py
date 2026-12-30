@@ -154,12 +154,24 @@ def spending(store: Store, month: str, today: date) -> dict:
 EVERY = ((7, 1, "week", 5), (14, 2, "2 weeks", 4), (30.4, 4, "month", 3), (91.3, 8, "3 months", 3), (365.2, 12, "year", 2))
 
 
-def recurring(store: Store, today: date) -> list[dict]:
-    """Payments that repeat at a steady pace for a similar amount. These are patterns, not confirmed bills."""
+# Regular payments here are bills even when the amount varies a lot, like electricity.
+BILLS = {"Housing", "Utilities", "Phone & internet", "Insurance", "Education", "Taxes"}
+# Buying lunch or gas on a schedule isn't a subscription.
+NOT_SUBSCRIPTIONS = BILLS | {"Dining", "Groceries", "Gas & fuel", "Transport", "Shopping", "Auto", "Fees"}
+
+
+def recurring(store: Store, today: date, income: bool = False) -> list[dict]:
+    """Payments, or paychecks, that repeat at a steady pace for a similar amount. These are patterns, not confirmed bills."""
     groups = defaultdict(list)
+    ignored = {r["payee"] for r in store.all("SELECT payee FROM ignored")}
     for r in _rows(store, (today - timedelta(days=800)).isoformat(), today.isoformat()):
-        if r["amount"] < 0 and r["category"] != "Cash" and not is_income(r["category"], r["amount"]):
-            groups[(r["account_id"], payee(r["description"]))].append(r)
+        if income:
+            wanted = r["amount"] > 0 and r["category"] == INCOME[0]
+        else:
+            wanted = r["amount"] < 0 and r["category"] != "Cash" and not is_income(r["category"], r["amount"])
+        who = payee(r["description"])
+        if wanted and (income or who not in ignored):
+            groups[(r["account_id"], who)].append(r)
     out = []
     for (_, who), rows in groups.items():
         rows.sort(key=lambda r: r["day"])
@@ -174,26 +186,40 @@ def recurring(store: Store, today: date) -> list[dict]:
                 break
         else:
             continue
-        amounts = [-r["amount"] for r in rows]
+        if label == "2 weeks" and sum(gaps) / len(gaps) >= 14.6:  # the 1st and 15th, not every other Friday
+            length, label = 365.25 / 24, "half month"
+        amounts = [abs(r["amount"]) for r in rows]
         middle = median(amounts[-6:])
-        if sum(abs(a - middle) <= 0.25 * middle for a in amounts[-6:]) < 0.75 * len(amounts[-6:]):
+        if rows[-1]["category"] not in BILLS and sum(abs(a - middle) <= (0.6 if income else 0.25) * middle for a in amounts[-6:]) < 0.75 * len(amounts[-6:]):
             continue
         if (today - days[-1]).days > length + 2 * slack + 3:
             continue  # looks cancelled
-        due = _next(days[-1], label, length)
-        out.append({"name": " ".join(w.capitalize() for w in who.split()), "category": rows[-1]["category"], "account": rows[-1]["account"], "every": label,
-                    "amount": amounts[-1], "previous": amounts[-2], "last": rows[-1]["day"], "next": due.isoformat(),
-                    "monthly": amounts[-1] if label == "month" else round(amounts[-1] * 365.25 / 12 / length)})
+        ahead, last, before = [], days[-1], days[-2]
+        while not ahead or ahead[-1] <= today + timedelta(days=62):
+            last, before = _next(last, label, length, before, days[-1].day), last
+            ahead.append(last)
+        fixed = label == "year" or 2 * sum(a == b for a, b in zip(amounts, amounts[1:])) >= len(gaps)
+        same = next((i for i, a in enumerate(reversed(amounts)) if a != amounts[-1]), len(amounts))
+        out.append({"payee": who, "name": " ".join(w.capitalize() for w in who.split()), "category": rows[-1]["category"], "account": rows[-1]["account"],
+                    "every": label, "amount": amounts[-1], "previous": amounts[-2], "last": rows[-1]["day"], "next": ahead[0].isoformat(),
+                    "ahead": [d.isoformat() for d in ahead], "subscription": fixed and rows[-1]["category"] not in NOT_SUBSCRIPTIONS,
+                    # For a bill that varies, the usual amount if that's higher than the latest one.
+                    "expected": amounts[-1] if fixed else max(amounts[-1], round(middle)), "varies": not fixed,
+                    "changed": {"from": amounts[-same - 1], "day": rows[-same]["day"]} if fixed and same < len(amounts) else None,
+                    "monthly": amounts[-1] if label == "month" else round(amounts[-1] * 365.25 / 12 / length),
+                    "yearly": round(amounts[-1] * {"month": 12, "half month": 24, "3 months": 4, "year": 1}.get(label, 365.25 / length))})
     return sorted(out, key=lambda r: r["next"])
 
 
-def _next(last: date, label: str, length: float) -> date:
-    months = {"month": 1, "3 months": 3, "year": 12}.get(label)
+def _next(last: date, label: str, length: float, before: date | None = None, usual: int | None = None) -> date:
+    if label == "half month":
+        last = before  # paid on the 5th and 20th: after the 20th comes the 5th, a month on from the last one
+    months = {"month": 1, "half month": 1, "3 months": 3, "year": 12}.get(label)
     if not months:
         return last + timedelta(days=round(length))
     first = month_start(last, -months)
     end = (month_start(first, -1) - timedelta(days=1)).day
-    return first.replace(day=min(last.day, end))
+    return first.replace(day=min(last.day if label == "half month" else usual or last.day, end))
 
 
 def investments(store: Store, today: date) -> dict:

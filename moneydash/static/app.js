@@ -9,7 +9,7 @@ const day = (d, year) => new Date(d + "T12:00").toLocaleDateString("en-US", { mo
 const month = (m, long) => new Date(m + "-15T12:00").toLocaleDateString("en-US", { month: long ? "long" : "short", ...(long && { year: "numeric" }) });
 const short = (c) => { const v = Math.abs(c / 100), s = c < 0 ? "-" : ""; return v >= 1e6 ? `${s}$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `${s}$${+(v / 1e3).toFixed(1)}K` : `${s}$${v.toLocaleString("en-US")}`; };
 const plural = (n, word) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
-let toastTimer, pollTimer, turn = 0, who = null, keep = { range: "1y", group: "all" };
+let toastTimer, pollTimer, turn = 0, who = null, keep = { range: "1y", group: "all", versus: "all" };
 
 function el(tag, props = {}, ...children) {
   const { data, attrs, ...rest } = props, node = Object.assign(document.createElement(tag), rest);
@@ -74,22 +74,24 @@ function chart(draw) {
 const asTable = (heads, rows) => el("details", {}, el("summary", { textContent: "Show as a table" }), el("div", { className: "scroll" },
   el("table", {}, el("thead", {}, el("tr", {}, heads.map((h, i) => el("th", { textContent: h, className: i ? "n" : "" })))), el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c, i) => el("td", { textContent: c, className: i ? "n" : "" }))))))));
 
-function lineChart(points, joined, label) {
+function lineChart(points, joined, label, { fmt = usd, axis = short, names } = {}) {
+  // names: [first, second] when each point also has an `other` value, drawn in orange.
   return chart((w) => {
     const h = 250, left = 58, right = 12, top = 12, bottom = 24, t = (d) => Date.parse(d);
-    const values = points.map((p) => p.amount), scale = ticks(Math.min(...values), Math.max(...values)), low = scale[0], high = scale.at(-1);
+    const values = points.map((p) => p.amount), all = names ? values.concat(points.map((p) => p.other)) : values, scale = ticks(Math.min(...all), Math.max(...all)), low = scale[0], high = scale.at(-1);
     const t0 = t(points[0].day), t1 = t(points.at(-1).day) || t0 + 1;
     const x = (d) => left + (w - left - right) * (t1 === t0 ? 1 : (t(d) - t0) / (t1 - t0)), y = (v) => top + (h - top - bottom) * (1 - (v - low) / (high - low || 1));
-    const root = svg("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", tabindex: 0, "aria-label": `${label}: ${usd(values[0])} on ${day(points[0].day, true)}, ${usd(values.at(-1))} on ${day(points.at(-1).day, true)}. Use the arrow keys to step through.` });
-    for (const v of scale) root.append(svg("line", { class: "grid", x1: left, x2: w - right, y1: y(v), y2: y(v) }), svg("text", { x: left - 8, y: y(v) + 4, "text-anchor": "end" }, short(v)));
+    const root = svg("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", tabindex: 0, "aria-label": `${label}: ${names ? `${names[0]} ` : ""}${fmt(values[0])} on ${day(points[0].day, true)}, ${fmt(values.at(-1))}${names ? `, and ${names[1]} ${fmt(points.at(-1).other)}` : ""} on ${day(points.at(-1).day, true)}. Use the arrow keys to step through.` });
+    for (const v of scale) root.append(svg("line", { class: names && v === 0 ? "base" : "grid", x1: left, x2: w - right, y1: y(v), y2: y(v) }), svg("text", { x: left - 8, y: y(v) + 4, "text-anchor": "end" }, axis(v)));
     const n = Math.max(2, Math.min(6, Math.floor(w / 110))), long = t1 - t0 > 300 * 864e5;
     if (t1 > t0) for (let i = 0; i < n; i++) {
       const d = new Date(t0 + (t1 - t0) * i / (n - 1)).toISOString().slice(0, 10);
       root.append(svg("text", { x: x(d), y: h - 4, "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" }, long ? `${month(d.slice(0, 7))} ${d.slice(0, 4)}` : day(d)));
     }
     for (const j of joined) root.append(svg("line", { class: "join", x1: x(j.day), x2: x(j.day), y1: top, y2: h - bottom }));
-    const path = points.map((p, i) => `${i ? "L" : "M"}${x(p.day).toFixed(1)} ${y(p.amount).toFixed(1)}`).join("");
-    if (low === 0) root.append(svg("path", { class: "wash", d: `${path}V${h - bottom}H${x(points[0].day)}Z` }));  // a filled area is only honest from zero
+    const trace = (k) => points.map((p, i) => `${i ? "L" : "M"}${x(p.day).toFixed(1)} ${y(p[k]).toFixed(1)}`).join(""), path = trace("amount");
+    if (names) root.append(svg("path", { class: "line second", d: trace("other") }));
+    if (low === 0 && !names) root.append(svg("path", { class: "wash", d: `${path}V${h - bottom}H${x(points[0].day)}Z` }));  // a filled area is only honest from zero
     root.append(svg("path", { class: "line", d: path }));
     const cross = svg("line", { class: "cross", y1: top, y2: h - bottom, visibility: "hidden" }), dot = svg("circle", { class: "dot", r: 5, cx: x(points.at(-1).day), cy: y(values.at(-1)) });
     root.append(cross, dot);
@@ -99,7 +101,7 @@ function lineChart(points, joined, label) {
       const p = points[at], r = root.getBoundingClientRect(), px = x(p.day);
       cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
       dot.setAttribute("cx", px); dot.setAttribute("cy", y(p.amount));
-      showTip(r.left + px, r.top + y(p.amount), usd(p.amount), [day(p.day, true), ...joined.filter((j) => j.day <= p.day && j.day > (points[at - 1]?.day || "")).map((j) => `${j.name} added`)]);
+      showTip(r.left + px, r.top + y(p.amount), names ? day(p.day, true) : fmt(p.amount), [...(names ? [`${names[0]}: ${fmt(p.amount)}`, `${names[1]}: ${fmt(p.other)}`] : [day(p.day, true)]), ...joined.filter((j) => j.day <= p.day && j.day > (points[at - 1]?.day || "")).map((j) => `${j.name} added`)]);
     };
     const rest = () => { hideTip(); cross.setAttribute("visibility", "hidden"); dot.setAttribute("cx", x(points.at(-1).day)); dot.setAttribute("cy", y(values.at(-1))); };
     root.onpointermove = (e) => { const px = e.clientX - root.getBoundingClientRect().left; show(points.reduce((b, p, i) => Math.abs(x(p.day) - px) < Math.abs(x(points[b].day) - px) ? i : b, 0)); };
@@ -154,10 +156,10 @@ const pages = {
         h.points.length > 1 ? [el("p", { className: "small muted pad" }, h.change != null && [`${h.change < 0 ? "Down" : "Up"} ${usd(Math.abs(h.change))} since ${day(h.since, true)}, counting money you put in or took out.`], h.joined.length > 0 && ` Dashed lines mark accounts being added (${h.joined.map((j) => j.name).join(", ")}), so jumps there aren't gains.`),
           lineChart(h.points, h.joined, "Balance over time"), asTable(["Date", "Total"], [...h.points].reverse().map((p) => [day(p.day, true), usd(p.amount)]))]
           : el("p", { className: "empty", textContent: h.points.length ? "The chart begins once there are two days of balances." : "No balances for these accounts yet." })),
-      el("div", { className: "two" },
-        el("div", {}, d.flow.length ? el("section", { className: "block" }, el("h2", { textContent: "Money in and out" }), flowChart(d.flow, (r) => { location.hash = `#spending?month=${r.key}`; }))
+      el("div", { className: "two flip" },
+        el("div", {}, goalsBlock(d.goals, d.places), d.flow.length ? el("section", { className: "block" }, el("h2", { textContent: "Money in and out" }), flowChart(d.flow, (r) => { location.hash = `#spending?month=${r.key}`; }))
           : block("Money in and out", el("p", { className: "empty" }, "This needs bank or card transactions. ", el("a", { href: "#accounts", textContent: "Import a file" })))),
-        el("div", {}, now && block("This month so far", el("ul", { className: "rows" }, [["In", now.in], ["Out", now.out], ["Left over", now.in - now.out]].map(([k, v]) => el("li", { className: "row" }, el("span", { textContent: k }), el("span", { className: "n" }, el("b", { textContent: usd(v) })))),
+        el("div", {}, d.safe && safeBlock(d.safe), now && block("This month so far", el("ul", { className: "rows" }, [["In", now.in], ["Out", now.out], ["Left over", now.in - now.out]].map(([k, v]) => el("li", { className: "row" }, el("span", { textContent: k }), el("span", { className: "n" }, el("b", { textContent: usd(v) })))),
           last && el("li", { className: "row small muted" }, el("span", { textContent: `Spent in ${month(last.month, true)}` }), el("span", { className: "n", textContent: usd(last.out) })),
           d.unsorted > 0 && el("li", { className: "row" }, el("a", { href: "#transactions?category=Uncategorized", textContent: `${plural(d.unsorted, "transaction")} to sort` })))),
           d.bills.length > 0 && block("Expected in the next 30 days", bills(d.bills), el("p", { className: "small muted pad", textContent: "Worked out from past payments, so dates and amounts can differ." }))))];
@@ -205,15 +207,19 @@ const pages = {
     };
     const add = el("select", { attrs: { "aria-label": "Add a budget for another category" }, onchange: attempt(async (e) => { const c = e.target.value, a = prompt(`Monthly budget for ${c}`); e.target.value = ""; if (a) { await call("PUT", "/api/budgets", { category: c, amount: a }); await show(true); } }) },
       options([["", "Budget another category…"], ...d.choices.filter((c) => !used.has(c) && !["Transfer", "Uncategorized", "Income", "Interest & dividends"].includes(c))], ""));
-    const yearly = d.recurring.reduce((s, r) => s + r.monthly, 0);
+    const subs = d.recurring.filter((r) => r.subscription).sort((a, b) => b.yearly - a.yearly), rest = d.recurring.filter((r) => !r.subscription), sum = (l, k) => l.reduce((s, r) => s + r[k], 0);
     return [el("header", { className: "filters" }, el("h1", { textContent: `Spending in ${month(d.month, true)}` }), el("span", { className: "side" }, el("button", { type: "button", textContent: "Earlier", disabled: d.month <= first, onclick: () => go(step(-1)) }), el("button", { type: "button", textContent: "Later", disabled: d.running, onclick: () => go(step(1)) }))),
       el("section", { className: "block" }, el("header", {}, el("h2", { textContent: `${usd(d.total)} spent${d.running ? " so far" : ""}` }), add),
         d.categories.length ? [el("div", { className: "cat top" }, ["Category", "", "Spent", d.usual_months ? `Usual (${d.usual_months}-mo. avg.)` : "Usual", "Monthly budget"].map((t, i) => el("span", { textContent: t, className: i > 1 ? "n" : "" }))), d.categories.map(line)] : el("p", { className: "empty", textContent: "No spending recorded for this month." })),
-      el("div", { className: "two" }, el("section", { className: "block" }, el("h2", { textContent: "Month by month" }), flowChart(d.flow, (r) => go(r.key))),
-        block("Repeating payments", d.recurring.length ? [el("p", { className: "pad small muted", textContent: `About ${usd(yearly, true)} a month in all. Found by pattern, so check for anything missing or no longer active.` }), bills(d.recurring)] : el("p", { className: "empty", textContent: "None found yet. Most need three payments on record." })))];
+      el("div", { className: "two" }, el("div", {}, summaryBlock(d.summary, d.month, d.running), el("section", { className: "block" }, el("h2", { textContent: "Month by month" }), flowChart(d.flow, (r) => go(r.key)))),
+        el("div", {}, block("Subscriptions", subs.length ? [el("p", { className: "pad" }, el("b", { textContent: `${usd(sum(subs, "yearly"), true)} a year` }), el("span", { className: "muted small", textContent: ` for ${subs.length}, or about ${usd(sum(subs, "monthly"), true)} a month` })), bills(subs, true)]
+          : el("p", { className: "empty", textContent: "None found yet. Monthly ones need three payments on record." })),
+          rest.length > 0 && block("Other regular payments", el("p", { className: "pad small muted", textContent: `About ${usd(sum(rest, "monthly"), true)} a month, based on the latest of each.` }), bills(rest, true)),
+          el("p", { className: "small muted", textContent: "Both lists are found by pattern. Choose Not regular for anything that doesn't belong, and it won't count in safe to spend either." }),
+          d.ignored.length > 0 && block("Marked as not regular", el("ul", { className: "rows" }, d.ignored.map((r) => el("li", { className: "row" }, el("span", { textContent: r.name }), button("Put back", attempt(async () => { await call("DELETE", `/api/ignored?payee=${encodeURIComponent(r.payee)}`); await show(true); }), "plain")))))))];
   },
   async investments() {
-    const d = await call("GET", "/api/investments");
+    const d = await call("GET", `/api/investments?range=${keep.versus}`);
     if (d.total == null && !d.holdings.length) return [el("h1", { textContent: "Investments" }), el("section", { className: "block" }, el("p", { className: "empty" }, "Your Fidelity holdings show here once SnapTrade is connected. ", el("a", { href: "#accounts", textContent: "Set it up" })))];
     const paid = d.income.reduce((s, m) => s + m.amount, 0), tile = (k, v, c) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v, className: c || "" }));
     const rows = d.holdings.map((h) => {
@@ -228,6 +234,7 @@ const pages = {
     return [el("h1", { textContent: "Investments" }), el("section", { className: "block" }, el("div", { className: "worth" }, el("div", {}, el("p", { className: "muted", textContent: "Total invested, with cash" }), el("p", { className: "big", textContent: usd(d.total) })),
       el("dl", { className: "tiles" }, tile("Unrealized gain", d.gain == null ? "–" : signed(d.gain), d.gain > 0 ? "good" : d.gain < 0 ? "bad" : ""), tile("Cash", usd(d.cash)), tile("Dividends and interest, 12 months", usd(paid)))),
       el("p", { className: "small muted pad" }, d.gain != null && `The gain covers the ${plural(d.gain_covers, "holding")} with a known purchase price. `, d.other !== 0 && `${usd(d.other)} of the balance isn't broken down by SnapTrade.`)),
+      d.versus && versusBlock(d.versus),
       el("section", { className: "block" }, el("h2", { textContent: "Holdings" }), d.holdings.length ? el("div", { className: "scroll" }, el("table", { className: "stack" }, el("thead", {}, el("tr", {}, ["Holding", "Value", "Shares", "Price", "Gain", "Share of total"].map((t, i) => el("th", { textContent: t, className: i && i < 5 ? "n" : "" })))), el("tbody", {}, rows))) : el("p", { className: "empty", textContent: "No holdings reported." })),
       paid !== 0 && el("section", { className: "block" }, el("h2", { textContent: "Dividends and interest by month" }), columns(d.income.map((m) => ({ name: month(m.month), title: month(m.month, true), values: [m.amount] })), ["Paid"], "Dividends and interest by month"), asTable(["Month", "Paid"], [...d.income].reverse().map((m) => [month(m.month, true), usd(m.amount)])))];
   },
@@ -267,8 +274,86 @@ const pages = {
   },
 };
 const link = (url) => el("a", { href: url, target: "_blank", rel: "noreferrer", textContent: url.replace("https://", "") });
-const bills = (list) => el("ul", { className: "rows" }, list.map((b) => el("li", { className: "row" }, el("span", {}, b.name, el("small", { textContent: `Every ${b.every}, next around ${day(b.next)}` })),
-  el("span", { className: "n" }, usd(b.amount), b.amount !== b.previous && el("small", { textContent: `was ${usd(b.previous)}` })))));
+const pace = (every) => every === "half month" ? "Twice a month" : `Every ${every}`;
+const bills = (list, full) => el("ul", { className: "rows" }, list.map((b) => el("li", { className: "row" }, el("span", {}, b.name, el("small", { textContent: `${pace(b.every)}, next around ${day(b.next)}${b.varies ? ". Amount varies" : ""}` }),
+  full && b.changed && el("small", { className: b.amount > b.changed.from ? "warm" : "good", textContent: `${b.amount > b.changed.from ? "Went up" : "Went down"} from ${usd(b.changed.from)} on ${day(b.changed.day, true)}` }),
+  full && button("Not regular", attempt(async () => { await call("PUT", "/api/ignored", { payee: b.payee, name: b.name }); await show(true); toast(`${b.name} is off the list.`, "Undo", attempt(async () => { await call("DELETE", `/api/ignored?payee=${encodeURIComponent(b.payee)}`); await show(true); })); }), "plain tight")),
+  el("span", { className: "n" }, usd(b.amount), full ? b.every !== "year" && el("small", { textContent: `${usd(b.yearly, true)} a year` }) : !b.varies && b.amount !== b.previous && el("small", { textContent: `was ${usd(b.previous)}` })))));
+
+function safeBlock(s) {
+  const line = (name, amount, note) => el("li", { className: "row" }, el("span", {}, name, note && el("small", { textContent: note })), el("span", { className: "n", textContent: usd(amount) }));
+  return block("Safe to spend", el("div", { className: "pad" }, el("p", { className: `mid${s.amount < 0 ? " bad" : ""}`, textContent: usd(s.amount) }),
+    el("p", { className: "small muted", textContent: (s.amount < 0 ? "You're short by this much " : s.daily ? `About ${usd(s.daily, true)} a day ` : "") + (s.payday ? `until your next paycheck, expected ${day(s.payday)}.` : `for the next ${s.days} days. No regular paycheck has been found yet.`) })),
+    el("ul", { className: "rows top" }, line("Cash", s.cash), s.owed > 0 && line("Owed on cards", -s.owed), s.aside > 0 && line("Set aside for goals", -s.aside),
+      line(s.payday ? "Bills due by payday" : "Bills expected", -s.due || 0, s.bills.length ? s.bills.map((b) => b.name).slice(0, 4).join(", ") + (s.bills.length > 4 ? ` and ${s.bills.length - 4} more` : "") : "None found")),
+    el("p", { className: "small muted pad" }, "Card purchases your bank hasn't posted yet aren't counted.", s.as_of && ` The oldest balance here is from ${day(s.as_of, true)}.`,
+      s.unknown.length > 0 && ` Left out because the amount isn't known: ${s.unknown.join(", ")}.`, s.over.length > 0 && ` Your goals set aside more than ${s.over.join(" and ")} holds.`));
+}
+
+function goalsBlock(list, places) {
+  const form = (g, done) => {
+    const money = (c) => c ? (c / 100).toString() : "", f = {
+      name: el("input", { required: true, maxLength: 60, value: g?.name || "", placeholder: "Emergency fund" }), target: el("input", { required: true, inputMode: "decimal", value: money(g?.target), placeholder: "5000" }),
+      place: el("select", {}, options([["", "Not in a listed account"], ...places.map((p) => [p.id, p.name])], g?.account_id || "")), how: el("select", {}, options([["amount", "An amount I enter"], ["whole", "The account's whole balance"]], g?.whole ? "whole" : "amount")),
+      saved: el("input", { inputMode: "decimal", value: g?.whole ? "" : money(g?.saved), placeholder: "0" }), monthly: el("input", { inputMode: "decimal", value: money(g?.monthly), placeholder: "Optional" }), by: el("input", { type: "date", value: g?.by || "" }) };
+    const savedLabel = el("label", {}, "Saved so far", f.saved), sync = () => { savedLabel.hidden = f.how.value === "whole"; };
+    f.how.onchange = sync; sync();
+    return el("form", { className: "edit pad", onsubmit: attempt(async () => {
+      await call(g ? "PUT" : "POST", g ? `/api/goals/${g.id}` : "/api/goals", { name: f.name.value, target: f.target.value, account_id: f.place.value || null, whole: f.how.value === "whole", saved: f.saved.value, monthly: f.monthly.value, by: f.by.value || null });
+      await show(true); toast(g ? "Saved." : "Goal added.");
+    }) }, el("label", {}, "Goal", f.name), el("label", {}, "Amount to reach", f.target), el("label", {}, "Where the money is", f.place), el("label", {}, "What counts", f.how), savedLabel, el("label", {}, "Plan to save each month", f.monthly), el("label", {}, "Want it by", f.by),
+      el("div", { className: "side" }, el("button", { type: "submit", className: "main", textContent: g ? "Save" : "Add goal" }), button("Cancel", done, "plain"), g && button("Delete goal", attempt(async () => { if (confirm(`Delete the goal “${g.name}”? Your money and accounts aren't touched.`)) { await call("DELETE", `/api/goals/${g.id}`); await show(true); } }), "plain")));
+  };
+  const line = (g) => {
+    const part = g.saved == null ? 0 : Math.max(0, Math.min(1, g.saved / g.target)), bar = el("span", { className: "bar" }), slot = el("div"), done = g.saved != null && g.left === 0;
+    bar.style.width = `${part * 100}%`; bar.hidden = part === 0;
+    const short_ = g.needed && g.monthly < g.needed;
+    const words = g.saved == null ? "The balance isn't known, so progress can't be shown. Edit the goal to choose where the money is." : done ? "Reached" : [
+      g.reach ? `At ${usd(g.monthly)} a month, you'd reach it in ${month(g.reach, true)}.` : g.monthly ? "" : "Add a monthly amount to see when you'd reach it.",
+      g.late ? `The date you chose, ${day(g.by, true)}, has passed.` : g.needed ? `Reaching it by ${day(g.by, true)} takes ${usd(g.needed)} a month.` : ""].filter(Boolean).join(" ");
+    const open = (what) => slot.replaceChildren(what);
+    return el("div", { className: "goal" }, el("div", { className: "goalhead" }, el("b", { textContent: g.name }), el("span", { className: "n", textContent: `${usd(g.saved)} of ${usd(g.target, g.target % 100 === 0)}` })),
+      el("span", { className: "meter", attrs: { role: "img", "aria-label": `${Math.floor(part * 100)}% saved` } }, el("span", { className: "track full" }), bar),
+      el("div", { className: "goalhead" }, el("small", { className: done ? "good" : short_ || g.late ? "warm" : "muted", textContent: words }), el("span", { className: "side" },
+        !g.whole && !done && button("Add money", () => {
+          const amount = el("input", { inputMode: "decimal", required: true, size: 10, placeholder: "100", attrs: { "aria-label": `Amount to add to ${g.name}` } });
+          open(el("form", { className: "edit pad", onsubmit: attempt(async () => {
+            const more = Math.round(parseFloat(amount.value.replace(/[$,\s]/g, "")) * 100);
+            if (!Number.isFinite(more)) throw new Error("Enter an amount, like 100. Use a minus sign to take some back out.");
+            if (g.saved + more < 0) throw new Error("That's more than this goal has saved.");
+            await call("PUT", `/api/goals/${g.id}`, { ...g, target: g.target / 100, monthly: g.monthly / 100, saved: (g.saved + more) / 100 }); await show(true); toast("Saved. This only keeps track. It doesn't move money.");
+          }) }, el("label", {}, "Amount to add", amount), el("button", { type: "submit", className: "main", textContent: "Add" }), button("Cancel", () => slot.replaceChildren(), "plain")));
+          amount.focus();
+        }, "plain"), button("Edit", () => open(form(g, () => slot.replaceChildren())), "plain"))), slot);
+  };
+  const slot = el("div"), add = button("Add a goal", () => { slot.replaceChildren(form(null, () => slot.replaceChildren())); slot.querySelector("input").focus(); });
+  return el("section", { className: "block" }, el("header", {}, el("h2", { textContent: "Savings goals" }), add), slot, list.length ? list.map(line) : el("p", { className: "empty", textContent: "None yet. Add one to see your progress and when you'd get there." }));
+}
+
+function summaryBlock(s, m, running) {
+  const b = s.before, than = b && (b.through ? `the same days in ${month(b.month, true)}` : month(b.month, true));
+  const line = (name, now, was, good) => el("li", { className: "row" }, el("span", {}, name, b && el("small", { textContent: now === was ? `Same as ${than}` : `${usd(Math.abs(now - was))} ${now > was ? "more" : "less"} than ${than}`, className: now === was ? "" : (now > was) === good ? "good" : "warm" })), el("span", { className: "n" }, el("b", { textContent: usd(now) })));
+  return block(running ? "This month in short" : `${month(m, true)} in short`, el("ul", { className: "rows" }, line("Money in", s.in, b?.in, true), line("Money out", s.out, b?.out, false),
+    el("li", { className: "row" }, el("span", {}, s.left < 0 ? "Spent beyond what came in" : "Left over", s.rate != null && s.left >= 0 && el("small", { textContent: `${pct(s.rate)} of money in` })), el("span", { className: `n ${s.left < 0 ? "bad" : ""}` }, el("b", { textContent: usd(Math.abs(s.left)) })))),
+    !b && el("p", { className: "pad small muted", textContent: "There's no full month before this one to compare with." }),
+    s.changes.length > 0 && [el("h3", { textContent: "Biggest changes" }), el("ul", { className: "rows" }, s.changes.map((c) => el("li", { className: "row" }, el("span", {}, c.category, el("small", { textContent: `${usd(c.before)} before, ${usd(c.now)} now` })), el("span", { className: `n ${c.now > c.before ? "warm" : "good"}`, textContent: signed(c.now - c.before) }))))],
+    s.raises.length > 0 && [el("h3", { textContent: "Price changes" }), el("ul", { className: "rows" }, s.raises.map((r) => el("li", { className: "row" }, el("span", { textContent: r.name }), el("span", { className: "n", textContent: `${usd(r.from)} to ${usd(r.amount)}` }))))],
+    s.big.length > 0 && [el("h3", { textContent: "Largest one-off purchases" }), el("ul", { className: "rows" }, s.big.map((r) => el("li", { className: "row" }, el("span", {}, r.description, el("small", { textContent: `${day(r.day)} · ${r.category}` })), el("span", { className: "n", textContent: usd(-r.amount) }))))]);
+}
+
+function versusBlock(v) {
+  const title = el("h2", { textContent: "Compared with the S&P 500" }), names = ["You", "S&P 500"], part = (x) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(2)}%`, hundredths = (x) => part(x / 1e4);
+  const picks = el("div", { className: "picks", attrs: { role: "group", "aria-label": "Time range for the comparison" } }, [["3m", "3 months"], ["1y", "1 year"], ["all", "All"]].map(([k, t]) => el("button", { type: "button", textContent: t, attrs: { "aria-pressed": keep.versus === k }, onclick: () => { keep.versus = k; show(true); } })));
+  const outside = v.left_out.length > 0 && el("p", { textContent: `Not included, because balances entered by hand don't show deposits: ${v.left_out.join(", ")}.` });
+  if (!v.ready) return el("section", { className: "block" }, title, el("div", { className: "pad" }, el("p", { textContent: v.priced ? `This needs at least a week of balances. The first comparison should appear around ${day(v.ready_on, true)}, or a few days later.` : "Waiting for S&P 500 prices. The app checks for them when it updates your accounts." }), outside));
+  const gap = v.you - v.index, tile = (k, x) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: part(x) })), few = (Date.parse(v.through) - Date.parse(v.since)) / 864e5 < 60;
+  return el("section", { className: "block" }, el("header", {}, title, picks), el("div", { className: "worth" }, el("dl", { className: "tiles" }, tile("Your return", v.you), tile("S&P 500", v.index), el("div", {}, el("dt", { textContent: "Difference" }), el("dd", { textContent: `${gap > 0 ? "+" : ""}${(gap * 100).toFixed(2)} points` })))),
+    el("div", { className: "legend" }, el("span", {}, el("i", { className: "k1" }), "You"), el("span", {}, el("i", { className: "k2" }), "S&P 500")),
+    lineChart(v.points.map((p) => ({ day: p.day, amount: p.you, other: p.index })), [], "Return compared with the S&P 500", { fmt: hundredths, axis: (x) => `${+(x / 100).toFixed(2)}%`, names }),
+    asTable(["Date", ...names], [...v.points].reverse().map((p) => [day(p.day, true), hundredths(p.you), hundredths(p.index)])),
+    el("div", { className: "small muted pad" }, el("p", { textContent: `${day(v.since, true)} to ${day(v.through, true)}. Money you added or took out doesn't count as a gain or loss. Your return includes dividends, but the S&P 500 line doesn't, so it's a little lower than an index fund's real return.${few ? " Over a short stretch, a balance that arrives a day late can shift the result." : ""}` }),
+      v.skipped > 0 && el("p", { textContent: `${plural(v.skipped, "day")} left out of both lines, because shares moved without a value or the accounts were empty.` }), v.unsure > 0 && el("p", { textContent: `${plural(v.unsure, "transaction")} had a type the app doesn't recognize. If any were deposits or withdrawals, your return here is off.` }), outside));
+}
 
 function importer() {
   const area = el("div"), file = el("input", { type: "file", accept: ".qfx,.ofx,.csv,.txt", attrs: { "aria-label": "Choose a file" } });

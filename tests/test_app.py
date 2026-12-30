@@ -310,7 +310,7 @@ def test_everything_needs_a_password(app):
         if rule.rule in open_:
             continue
         for method in rule.methods - {"HEAD", "OPTIONS"}:
-            path = rule.rule.replace("<int:tid>", "1").replace("<int:aid>", "1")
+            path = rule.rule.replace("<int:tid>", "1").replace("<int:aid>", "1").replace("<int:gid>", "1")
             assert c.open(path, method=method, json={}).status_code == 401, (method, path)
 
 

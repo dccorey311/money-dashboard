@@ -1,6 +1,6 @@
 # Money
 
-A private dashboard for net worth, spending, budgets, repeating payments and investments. It reads accounts and keeps
+A private dashboard for net worth, spending, budgets, savings goals, subscriptions and investments. It reads accounts and keeps
 records. It can't move money or place trades.
 
 - **Fidelity** comes from [SnapTrade](https://snaptrade.com/personal) with a free personal key. SnapTrade refreshes accounts
@@ -52,7 +52,14 @@ Forgot the password? In Portainer, open the container's console and run `python 
 - **Fidelity balance history** starts the day SnapTrade is connected. Earlier balances aren't filled in, but earlier transactions are.
 - **Transfers** between your own accounts don't count as income or spending.
 - **Categories** come from keywords. Change one and the app offers to do the same for everything from that payee.
-- **Repeating payments** are found by pattern and can be wrong.
+- **Repeating payments** are found by pattern and can be wrong. Choose **Not regular** to drop one.
+- **Safe to spend** is cash in bank and debit accounts, less what you owe on cards, what you've set aside for goals, and the bills
+  expected before your next paycheck. If no regular paycheck is found, it counts bills for the next 30 days. When a bill varies,
+  it uses the latest or the usual amount, whichever is higher.
+- **Goals** only keep track. They never move money, and the dates assume no interest or growth.
+- **The S&P 500 comparison** takes deposits and withdrawals out of your return. It starts once there's a week of Fidelity
+  balances. Daily closes come from [FRED](https://fred.stlouisfed.org/series/SP500) with no key, and nothing about you is sent.
+  They leave out dividends, so they're a little lower than an index fund's real return.
 - **Bonds and futures** show no value of their own, because SnapTrade doesn't say how their prices are quoted. They still count
   in the account's balance.
 - Accounts in other currencies are listed but left out of the totals.

@@ -110,10 +110,23 @@ def build(path: Path, today: date | None = None) -> None:
         for c, a in (("Groceries", 55000), ("Dining", 15000), ("Shopping", 30000), ("Gas & fuel", 16000)):
             db.execute("INSERT INTO budgets VALUES(?,?)", (c, a))
     snaptrade.sync(store, FakeSnapTrade(today), today)
-    with store.db:
-        for a in store.all("SELECT b.account_id id, b.amount FROM balances b JOIN accounts a ON a.id=b.account_id WHERE a.source='snaptrade'"):
+    market = [dice.gauss(0.0005, 0.007) if (today - timedelta(days=back)).weekday() < 5 else 0 for back in range(400)]
+    with store.db as db:
+        for a in store.all("SELECT b.account_id id, b.amount, a.kind FROM balances b JOIN accounts a ON a.id=b.account_id WHERE a.source='snaptrade'"):
             worth = a["amount"]
-            for back in range(1, 400):
-                worth = round(worth * (1 - dice.gauss(0.0006, 0.007)))
-                store.set_balance(a["id"], (today - timedelta(days=back)).isoformat(), worth)
+            added = {r["day"]: r["n"] for r in store.all("SELECT day, SUM(amount) n FROM transactions WHERE account_id=? AND type='CONTRIBUTION' GROUP BY day", a["id"])}
+            for back in range(399):
+                gain = market[back] * 1.1 + dice.gauss(0.0001, 0.002) if a["kind"] == "investment" else dice.gauss(0, 0.007)
+                worth = round(worth / (1 + gain)) - (added.get((today - timedelta(days=back)).isoformat(), 0) if a["kind"] == "investment" else 0)
+                store.set_balance(a["id"], (today - timedelta(days=back + 1)).isoformat(), worth)
+        close = 7400.0
+        for back in range(400):
+            day = today - timedelta(days=back)
+            if day.weekday() < 5:
+                db.execute("INSERT INTO closes VALUES(?,?)", (day.isoformat(), round(close, 2)))
+            close /= 1 + market[back]
+        places = {r["name"]: r["id"] for r in store.all("SELECT id, name FROM accounts")}
+        for g in (("Emergency fund", 1000000, 150000, 40000, (today + timedelta(days=900)).isoformat(), places["Checking"]),
+                  ("Trip to Japan", 350000, 120000, 15000, (today + timedelta(days=240)).isoformat(), places["Cash Management"])):
+            db.execute("INSERT INTO goals(name, target, saved, monthly, by, account_id) VALUES(?,?,?,?,?,?)", g)
     store.close()

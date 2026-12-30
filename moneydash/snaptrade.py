@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
+from . import market
 from .categories import sort_all
 from .store import MoneyError, Store, cents
 
@@ -236,8 +237,13 @@ class Syncer(threading.Thread):
             log.error("Update failed: %s at line %s", type(e).__name__, e.__traceback__ and e.__traceback__.tb_lineno)
             store.put("sync", {**(store.get("sync") or {}), "ok": False, "problems": ["The update failed unexpectedly. Earlier figures were kept."]})
         finally:
-            store.close()
             self.busy = False
+        try:
+            market.update(store)
+        except Exception as e:  # the comparison can wait; your accounts can't
+            log.error("S&P 500 update failed: %s", type(e).__name__)
+        finally:
+            store.close()
 
     def run(self) -> None:
         while True:

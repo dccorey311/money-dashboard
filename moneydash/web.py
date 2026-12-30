@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flask import Flask, Response, abort, g, jsonify, request, session
 
-from . import auth, importer, reports
+from . import auth, importer, insights, reports
 from .categories import CATEGORIES, NONE, TRANSFER, payee, sort_all
 from .snaptrade import Syncer, configured
 from .store import KINDS, MoneyError, Store, cents
@@ -133,6 +133,8 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
     @app.get("/api/overview")
     def overview():
         return jsonify({**reports.overview(db(), today(), RANGES.get(request.args.get("range"), 365), request.args.get("group", "all")),
+                        "safe": insights.safe_to_spend(db(), today()), "goals": insights.goals(db(), today()),
+                        "places": db().all("SELECT id, name FROM accounts WHERE hidden=0 AND currency='USD' AND kind IN ('bank','investment') ORDER BY name"),
                         "sync": state()})
 
     @app.get("/api/spending")
@@ -143,11 +145,13 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
         except ValueError:
             abort(400)
         return jsonify({**reports.spending(db(), month, today()), "recurring": reports.recurring(db(), today()),
-                        "flow": reports.cash_flow(db(), today()), "choices": choices()})
+                        "flow": reports.cash_flow(db(), today()), "choices": choices(), "summary": insights.summary(db(), month, today()),
+                        "ignored": db().all("SELECT * FROM ignored ORDER BY name")})
 
     @app.get("/api/investments")
     def investments():
-        return jsonify(reports.investments(db(), today()))
+        return jsonify({**reports.investments(db(), today()),
+                        "versus": insights.performance(db(), today(), RANGES.get(request.args.get("range"), None))})
 
     def choices() -> list[str]:
         used = {r["category"] for r in db().all("SELECT category FROM rules UNION SELECT category FROM transactions UNION SELECT category FROM budgets")}
@@ -237,6 +241,64 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
             d.execute("DELETE FROM budgets WHERE category=?", (category,))
             if amount:
                 d.execute("INSERT INTO budgets VALUES(?,?)", (category, amount))
+        return "", 204
+
+    @app.put("/api/ignored")
+    def ignore():
+        b = body()
+        with db().db as d:
+            d.execute("REPLACE INTO ignored VALUES(?,?)", (clean(b.get("payee"), 200), clean(b.get("name"), 200)))
+        return "", 204
+
+    @app.delete("/api/ignored")
+    def notice():
+        with db().db as d:
+            d.execute("DELETE FROM ignored WHERE payee=?", (request.args.get("payee", ""),))
+        return "", 204
+
+    # ---- goals
+
+    def goal(b: dict, gid: int | None = None) -> tuple:
+        name, target = clean(b.get("name"), 60), cents(b.get("target"))
+        if not target or target < 0:
+            raise MoneyError("Enter how much you want to save, like 5000.")
+        whole = bool(b.get("whole"))
+        saved, monthly = (None if whole else cents(b.get("saved") or 0)), cents(b.get("monthly") or 0)
+        if (saved is None and not whole) or (saved or 0) < 0 or monthly is None or monthly < 0:
+            raise MoneyError("Enter amounts as numbers, like 250.")
+        try:
+            by = date.fromisoformat(b["by"]).isoformat() if b.get("by") else None
+            place = int(b["account_id"]) if b.get("account_id") else None
+        except (TypeError, ValueError):
+            raise MoneyError("Check the date and the account.") from None
+        if place is not None and db().account(place)["kind"] not in ("bank", "investment"):
+            raise MoneyError("Choose a bank, debit card or investment account.")
+        if whole and place is None:
+            raise MoneyError("Choose the account whose balance counts.")
+        for other in db().all("SELECT name, saved FROM goals WHERE account_id=? AND id IS NOT ?", place, gid):
+            if whole or other["saved"] is None:
+                raise MoneyError(f"“{other['name']}” already counts money in that account. Enter an amount for each goal instead of using the whole balance.")
+        return name, target, saved, monthly, by, place
+
+    @app.post("/api/goals")
+    def add_goal():
+        values = goal(body())
+        with db().db as d:
+            gid = d.execute("INSERT INTO goals(name, target, saved, monthly, by, account_id) VALUES(?,?,?,?,?,?)", values).lastrowid
+        return jsonify(id=gid), 201
+
+    @app.put("/api/goals/<int:gid>")
+    def change_goal(gid: int):
+        values = goal(body(), gid)
+        with db().db as d:
+            if not d.execute("UPDATE goals SET name=?, target=?, saved=?, monthly=?, by=?, account_id=? WHERE id=?", (*values, gid)).rowcount:
+                abort(404)
+        return "", 204
+
+    @app.delete("/api/goals/<int:gid>")
+    def delete_goal(gid: int):
+        with db().db as d:
+            d.execute("DELETE FROM goals WHERE id=?", (gid,))
         return "", 204
 
     # ---- accounts
