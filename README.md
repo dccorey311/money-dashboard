@@ -5,7 +5,9 @@ records. It can't move money or place trades.
 
 - **Fidelity** comes from [SnapTrade](https://snaptrade.com/personal) with a free personal key. SnapTrade refreshes accounts
   about once a day. The app checks every six hours.
-- **Wescom** isn't offered by SnapTrade, so it comes from files you download from online banking: QFX, OFX or CSV.
+- **A Fidelity Cash Management account** counts as a debit card account, so its purchases show under Spending. Change that with
+  **Accounts > Edit** if you use it differently.
+- **Other banks and cards** can come from files you download from online banking: QFX, OFX or CSV.
 - **Anything else**, like a car, a house or a loan, can be entered by hand.
 
 ## Try it with made-up data
@@ -26,20 +28,18 @@ Open http://localhost:8091. The demo has no password, takes no real files, and o
 
 ## Run it in Portainer
 
-The image is private, so Portainer needs to be allowed to download it:
+1. Create a stack with the **Web editor** and paste in `docker-compose.yml`.
+2. Add `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY` under **Environment variables**, then deploy.
+3. Open the container's log and copy the setup code.
+4. Open `http://your-server:8091`, enter the code and choose a password.
 
-1. On GitHub, create a classic personal access token with only the `read:packages` permission.
-2. In Portainer, open **Registries**, add a **Custom registry** with the address `ghcr.io`, your GitHub user name, and that token.
-3. Create a stack from `docker-compose.yml`. Add `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY` as environment variables.
-4. Open the container's log and copy the setup code.
-5. Open `http://your-server:8091`, enter the code and choose a password.
-
-To update later, use **Pull and redeploy**.
+To update later, open the stack's editor and choose **Update the stack** with the option to pull the image again.
 
 Forgot the password? In Portainer, open the container's console and run `python -m moneydash.web reset-password`.
 
 ## Keeping it safe
 
+- This repository is public. Never commit keys, bank files or the database. `.gitignore` leaves out the usual ones.
 - Don't open port 8091 to the internet. To use it away from home, connect through a VPN such as Tailscale.
 - On plain `http://`, the password crosses your home network unencrypted. With an https address in front, set `HTTPS_ONLY` to `1`.
 - The SnapTrade key stays in Portainer's settings and is never saved in the app's database.
@@ -49,7 +49,7 @@ Forgot the password? In Portainer, open the container's console and run `python 
 
 - **Bank and card balances** start from the latest balance in a file and add the transactions after it. If the balances in two
   files don't agree with the transactions between them, the Accounts page says so.
-- **Investment history** starts the day SnapTrade is connected. Earlier values aren't filled in.
+- **Fidelity balance history** starts the day SnapTrade is connected. Earlier balances aren't filled in, but earlier transactions are.
 - **Transfers** between your own accounts don't count as income or spending.
 - **Categories** come from keywords. Change one and the app offers to do the same for everything from that payee.
 - **Repeating payments** are found by pattern and can be wrong.

@@ -11,7 +11,7 @@ INCOME = ("Income", "Interest & dividends")
 # First match wins, so narrower words come before broader ones. Edges are word edges unless a * says otherwise.
 WORDS: list[tuple[str, str]] = [
     (TRANSFER, "transfer|xfer|online pmt|autopay payment|payment thank you|payment - thank|credit card pmt|credit card payment|"
-               "card payment|epay|fid bkg svc|fidelity moneyline|moneyline|brokerage|acctverify"),
+               "card payment|core account|you bought|you sold|epay|fid bkg svc|fidelity moneyline|moneyline|brokerage|acctverify"),
     ("Interest & dividends", "interest paid|interest payment|interest credit|dividend*|apy earned|interest earned"),
     ("Income", "payroll|direct dep*|dir dep|salary|ssa treas|tax ref|tax refund|irs treas|franchise tax bd|edd "),
     ("Fees", "fee|overdraft|nsf|finance charge|interest charge*|service charge"),
@@ -58,8 +58,9 @@ def _pattern(words: str) -> re.Pattern:
 RULES = [(c, _pattern(w)) for c, w in WORDS]
 BROKER = {"DIVIDEND": INCOME[1], "SUBSTITUTE_DIVIDEND": INCOME[1], "INTEREST": INCOME[1], "CAPITAL_GAINS_LONG": INCOME[1],
           "CAPITAL_GAINS_SHORT": INCOME[1], "FEE": "Fees", "TAX": "Taxes"}
-BROKER_CASH = {"CONTRIBUTION", "WITHDRAWAL", ""}  # everything else at a broker is buying, selling or moving investments
-_NOISE = re.compile(r"\b(pos|debit|credit|card|purchase|pur|checkcard|visa|recurring|ach|ppd|web|id|ref|des|withdrawal|deposit|"
+TRADES = {"BUY", "SELL", "BUY_TO_OPEN", "BUY_TO_CLOSE", "SELL_TO_OPEN", "SELL_TO_CLOSE", "REI", "STOCK_DIVIDEND", "SPLIT", "ADJUSTMENT",
+          "OPTIONEXPIRATION", "OPTIONASSIGNMENT", "OPTIONEXERCISE", "EXTERNAL_ASSET_TRANSFER_IN", "EXTERNAL_ASSET_TRANSFER_OUT"}
+_NOISE = re.compile(r"\b(pos|direct|debit|credit|card|purchase|pur|checkcard|visa|recurring|ach|ppd|web|id|ref|des|withdrawal|deposit|"
                     r"point of sale|pending|sq|tst|pp|paypal|co|inc|llc|x+\d*)\b")
 
 
@@ -79,9 +80,7 @@ def payee(description: str) -> str:
 def automatic(description: str, amount: int, kind: str = "bank", type_: str = "") -> str:
     if type_ in BROKER:
         return BROKER[type_]
-    if type_ not in BROKER_CASH:
-        return TRANSFER
-    if kind == "investment":  # money moved in or out of an investment account is not spending
+    if type_ in TRADES or kind == "investment":  # money moved in or out of an investment account is not spending
         return TRANSFER
     text = description.lower()
     for category, pattern in RULES:
@@ -89,7 +88,7 @@ def automatic(description: str, amount: int, kind: str = "bank", type_: str = ""
             if category == "Income" and amount < 0:
                 continue
             return category
-    return NONE
+    return TRANSFER if type_ == "TRANSFER" else NONE
 
 
 def sort_all(store: Store) -> None:

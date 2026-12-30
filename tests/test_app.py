@@ -379,3 +379,53 @@ def test_demo_takes_no_real_data(tmp_path):
     for path in ("overview", "spending", "investments", "transactions", "accounts"):
         assert c.get(f"/api/{path}").status_code == 200
     assert c.post("/api/import", json={"text": QFX, "targets": [{}]}).status_code == 400
+
+
+# ---- a Fidelity Cash Management account used for its debit card
+
+@pytest.mark.parametrize("text,type_,amount,want", [
+    ("DEBIT CARD PURCHASE VONS #2210", "WITHDRAWAL", -5000, "Groceries"),
+    ("DEBIT CARD PURCHASE VONS #2210", "DEBIT CARD", -5000, "Groceries"),  # a label SnapTrade passes through from Fidelity
+    ("DEBIT CARD PURCHASE NEW PLACE", "SOMETHING ELSE", -5000, "Uncategorized"),
+    ("DIRECT DEPOSIT ACME PAYROLL", "CONTRIBUTION", 5000, "Income"),
+    ("DIRECT DEBIT SO CAL EDISON", "TRANSFER", -5000, "Utilities"),
+    ("MOVED BETWEEN ACCOUNTS", "TRANSFER", -5000, "Transfer"),
+    ("REDEMPTION FROM CORE ACCOUNT", "SELL", 5000, "Transfer"),
+    ("REDEMPTION FROM CORE ACCOUNT", "", 5000, "Transfer"),
+    ("REINVESTMENT", "REI", -5, "Transfer"),
+    ("INTEREST EARNED", "INTEREST", 5, "Interest & dividends")])
+def test_debit_account_sorting(text, type_, amount, want):
+    assert automatic(text, amount, "bank", type_) == want
+
+
+def test_cash_management_becomes_a_debit_account(store):
+    snaptrade.sync(store, FakeSnapTrade(TODAY), TODAY)
+    kinds = {r["name"]: r["kind"] for r in store.all("SELECT name, kind FROM accounts")}
+    assert kinds == {"Brokerage": "investment", "Roth IRA": "investment", "Cash Management": "bank"}
+    s = {c["category"]: c["spent"] for c in reports.spending(store, "2026-12", TODAY)["categories"]}
+    assert s == {"Groceries": 4820, "Dining": 1485, "Phone & internet": 5500}
+    month = reports.cash_flow(store, TODAY)[-1]
+    assert (month["in"], month["out"]) == (40310, 11805)  # sweeps in and out of the core fund count as neither
+    o = reports.overview(store, TODAY, 365, "all")
+    assert {g["kind"]: g["amount"] for g in o["groups"]}["bank"] == 187426
+    assert len(o["history"]["points"]) == 1  # no invented history before the first day
+
+
+def test_my_choice_of_kind_survives_an_update(store):
+    api = FakeSnapTrade(TODAY)
+    snaptrade.sync(store, api, TODAY)
+    with store.db as db:
+        db.execute("UPDATE accounts SET kind='investment', kind_by_you=1 WHERE name='Cash Management'")
+    snaptrade.sync(store, api, TODAY)
+    assert store.one("SELECT kind FROM accounts WHERE name='Cash Management'")["kind"] == "investment"
+    assert not reports.spending(store, "2026-12", TODAY)["categories"]
+
+
+def test_funds_inside_the_debit_account_count_as_investments(store):
+    snaptrade.sync(store, FakeSnapTrade(TODAY), TODAY)
+    before = reports.investments(store, TODAY)["total"]
+    aid = store.one("SELECT id FROM accounts WHERE name='Cash Management'")["id"]
+    with store.db as db:
+        db.execute("INSERT INTO holdings VALUES(?,'XYZ','Fund','etf','1','500',50000,50000,'USD',0)", (aid,))
+    i = reports.investments(store, TODAY)
+    assert i["total"] == before + 50000 and sum(h["share"] for h in i["holdings"]) <= 1

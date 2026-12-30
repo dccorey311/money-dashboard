@@ -150,7 +150,7 @@ const pages = {
       el("section", { className: "block" },
         el("div", { className: "worth" }, el("div", {}, el("p", { className: "muted", textContent: "Net worth" }), el("p", { className: "big", textContent: usd(d.net) })),
           el("dl", { className: "tiles" }, d.groups.map((g) => el("div", {}, el("dt", { textContent: g.name }), el("dd", { textContent: usd(g.amount) }))))),
-        el("div", { className: "pad side apart" }, picks("group", [["all", "Everything"], ["spending", "Bank and cards"], ["investments", "Investments"]]), picks("range", [["3m", "3 months"], ["1y", "1 year"], ["5y", "5 years"], ["all", "All"]])),
+        el("div", { className: "pad side apart" }, picks("group", [["all", "Everything"], ["spending", "Cash and cards"], ["investments", "Investments"]]), picks("range", [["3m", "3 months"], ["1y", "1 year"], ["5y", "5 years"], ["all", "All"]])),
         h.points.length > 1 ? [el("p", { className: "small muted pad" }, h.change != null && [`${h.change < 0 ? "Down" : "Up"} ${usd(Math.abs(h.change))} since ${day(h.since, true)}, counting money you put in or took out.`], h.joined.length > 0 && ` Dashed lines mark accounts being added (${h.joined.map((j) => j.name).join(", ")}), so jumps there aren't gains.`),
           lineChart(h.points, h.joined, "Balance over time"), asTable(["Date", "Total"], [...h.points].reverse().map((p) => [day(p.day, true), usd(p.amount)]))]
           : el("p", { className: "empty", textContent: h.points.length ? "The chart begins once there are two days of balances." : "No balances for these accounts yet." })),
@@ -278,7 +278,7 @@ function importer() {
     const cards = d.parts.map((p) => {
       const csv = !!p.header, mapping = csv && (p.needs_columns || columns);
       const where = el("select", {}, options([...d.accounts.map((a) => [a.id, a.name]), ["new", "A new account"], ["skip", "Don't import this"]], p.account || (d.accounts.length && csv ? d.accounts[0].id : "new")));
-      const name = el("input", { maxLength: 60, value: [p.kind === "credit" ? "Credit card" : p.label || "Checking", p.mask].filter(Boolean).join(" ") }), bank = el("input", { maxLength: 60, placeholder: "Wescom" }), kind = el("select", {}, options([["bank", "Bank account"], ["credit", "Credit card"]], p.kind)), owed = el("input", { type: "checkbox", checked: true });
+      const name = el("input", { maxLength: 60, value: [p.kind === "credit" ? "Credit card" : p.label || "Checking", p.mask].filter(Boolean).join(" ") }), bank = el("input", { maxLength: 60, placeholder: "Optional" }), kind = el("select", {}, options([["bank", "Bank or debit card"], ["credit", "Credit card"]], p.kind)), owed = el("input", { type: "checkbox", checked: true });
       const fresh = el("div", { className: "side" }, el("label", {}, "Name", name), el("label", {}, "Bank", bank), el("label", {}, "Kind", kind)), debt = el("label", { className: "tick" }, owed, p.balance && `The ${usd(Math.abs(p.balance[1]))} balance is money I owe`);
       const sync = () => { fresh.hidden = where.value !== "new"; const k = where.value === "new" ? kind.value : d.accounts.find((a) => String(a.id) === where.value)?.kind; debt.hidden = !(p.balance && k === "credit"); };
       where.onchange = kind.onchange = sync; sync();

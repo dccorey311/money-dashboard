@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 BASE = "https://api.snaptrade.com"
 KIND = {"investment": "investment", "annuity": "investment", "stock_plan": "investment", "deposit": "bank",
         "line_of_credit": "credit", "mortgage": "loan"}
+DEBIT = re.compile(r"cash management|\bCMA\b", re.I)  # Fidelity's account with a debit card, which SnapTrade lists as an investment
 HOURS = 6  # SnapTrade itself refreshes accounts once a day
 OVERLAP = timedelta(days=30)
 
@@ -166,6 +168,8 @@ def _account(store: Store, api: SnapTrade, a: dict, connection: dict, today: dat
     # Fetch everything first, so a failure halfway leaves the previous figures alone.
     positions = cash = None
     if kind == "investment":
+        if DEBIT.search(f"{a.get('display_name') or ''} {a.get('raw_type') or ''}"):
+            kind = "bank"  # day-to-day money; it can still hold investments, so those are read too
         balances = api.get(f"/accounts/{ext}/balances/v2")
         if (balances.get("net_value") or {}).get("amount") is not None:
             amount, currency = cents(balances["net_value"]["amount"]), balances["net_value"].get("currency") or currency

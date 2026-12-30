@@ -10,7 +10,7 @@ from statistics import median
 from .categories import INCOME, NONE, TRANSFER, payee
 from .store import SPENDING_KINDS, Store
 
-GROUPS = {"bank": "Bank accounts", "investment": "Investments", "property": "Property", "credit": "Credit cards", "loan": "Loans"}
+GROUPS = {"bank": "Bank and debit card", "investment": "Investments", "property": "Property", "credit": "Credit cards", "loan": "Loans"}
 
 
 class History:
@@ -20,9 +20,8 @@ class History:
         self.days, self.amounts = [d for d, _ in anchors], [a for _, a in anchors]
         self.move_days = [d for d, _ in moves]
         self.totals = [0, *accumulate(a for _, a in moves)]
-        day_to_day = account["kind"] in SPENDING_KINDS and not account["kind_by_you"]
-        self.back = day_to_day and account["source"] in ("file", "snaptrade")
-        self.forward = account["kind"] in SPENDING_KINDS and account["source"] == "file"
+        # Only bank files list every movement of the balance. A broker's list also has sweeps and trades, so it can't be run backwards.
+        self.forward = self.back = account["kind"] in SPENDING_KINDS and account["source"] == "file"
         self.first = self.days[0] if self.days else None
         if self.first and self.back and self.move_days and self.move_days[0] <= self.first:
             self.first = (date.fromisoformat(self.move_days[0]) - timedelta(days=1)).isoformat()
@@ -199,7 +198,7 @@ def _next(last: date, label: str, length: float) -> date:
 
 def investments(store: Store, today: date) -> dict:
     mine = [(a, h) for a, h in _counted(store) if a["kind"] == "investment"]
-    # Holdings stay visible even if you treat the account as a bank account.
+    # Investments held inside a debit card account still show and count here. Its cash doesn't.
     ids = {a["id"]: (a, h) for a, h in _counted(store)}
     by: dict[tuple, dict] = {}
     listed = defaultdict(int)
@@ -226,6 +225,7 @@ def investments(store: Store, today: date) -> dict:
         cash += a["cash"] or 0
         if a["source"] == "snaptrade":
             other += balance - listed[a["id"]] - (a["cash"] or 0)
+    total += sum(listed[i] for i, (a, _) in ids.items() if a["kind"] != "investment")
     holdings = sorted(by.values(), key=lambda g: -(g["value"] or 0))
     for g in holdings:
         g["gain"] = g["value"] - g["cost"] if g["value"] is not None and g["cost"] else None
@@ -238,7 +238,7 @@ def investments(store: Store, today: date) -> dict:
                        INCOME[1], month_start(today, 11).isoformat(), today.isoformat(), *ids):
         paid[r["day"][:7]] += r["amount"]
     known = [g for g in holdings if g["gain"] is not None]
-    return {"total": total if mine else None, "cash": cash, "other": other if abs(other) >= 100 else 0, "holdings": holdings,
+    return {"total": total if mine or by else None, "cash": cash, "other": other if abs(other) >= 100 else 0, "holdings": holdings,
             "gain": sum(g["gain"] for g in known) if known else None, "gain_covers": len(known),
             "income": [{"month": m, "amount": v} for m, v in paid.items()]}
 

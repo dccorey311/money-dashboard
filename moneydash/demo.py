@@ -23,7 +23,9 @@ class FakeSnapTrade(snaptrade.SnapTrade):
             return [{"id": "c1", "disabled": False, "brokerage": {"display_name": "Fidelity"}}]
         if path == "/accounts/all":
             return {"results": [{"id": i, "kind": "investment", "connection_id": "c1", "display_name": n, "masked_account_number": m,
-                                 "is_paper": False, "net_value": None} for i, n, m in (("a1", "Brokerage", "****4417"), ("a2", "Roth IRA", "****9023"))]}
+                                 "is_paper": False, "net_value": None} for i, n, m in (("a1", "Brokerage", "****4417"), ("a2", "Roth IRA", "****9023"), ("a3", "Cash Management", "****3308"))]}
+        if "/a3/" in path:
+            return self._debit(path)
         first = "/a1/" in path
         mine = HOLDINGS[:4] if first else HOLDINGS[4:] + HOLDINGS[1:2]
         cash = 2315.40 if first else 640.12
@@ -45,6 +47,24 @@ class FakeSnapTrade(snaptrade.SnapTrade):
         data = [{"transaction_id": f"{path}{d}{t}", "type": t, "date": f"{d}T00:00:00Z", "description": n, "instrument": None, "amount": str(a)}
                 for d, t, n, a in rows]
         return {"data": data, "pagination": {"offset": 0, "limit": 1000, "total": len(data)}}
+
+    def _debit(self, path: str):
+        cash = 1874.26
+        if path.endswith("/balances/v2"):
+            return {"net_value": {"amount": f"{cash}", "currency": "USD"}, "cash": [{"currency": "USD", "amount": f"{cash}"}]}
+        if path.endswith("/positions/all"):
+            return {"results": [{"instrument": {"kind": "mutualfund", "raw_symbol": "SPAXX", "description": "Example money market"},
+                                 "units": str(cash), "price": "1", "cost_basis": "1", "currency": "USD", "cash_equivalent": True}]}
+        rows = []
+        for back in range(12):
+            m = month_start(self.today, back)
+            for n, t, text, amount in ((2, "CONTRIBUTION", "DIRECT DEPOSIT EXAMPLE CO PAYROLL", 400), (2, "BUY", "PURCHASE INTO CORE ACCOUNT", -400),
+                                       (8, "WITHDRAWAL", f"DEBIT CARD PURCHASE SPROUTS #{100 + back}", -48.2 - back), (11, "DEBIT CARD", "DEBIT CARD PURCHASE IN-N-OUT", -14.85),
+                                       (11, "SELL", "REDEMPTION FROM CORE ACCOUNT", 63.05), (19, "WITHDRAWAL", "DIRECT DEBIT T-MOBILE", -55), (28, "INTEREST", "INTEREST EARNED", 3.1)):
+                if m + timedelta(days=n - 1) <= self.today:
+                    rows.append({"transaction_id": f"cma{back}{n}{t}", "type": t, "date": f"{m + timedelta(days=n - 1)}T00:00:00Z",
+                                 "description": text, "instrument": None, "amount": str(amount)})
+        return {"data": rows, "pagination": {"offset": 0, "limit": 1000, "total": len(rows)}}
 
 
 def _statement(kind: str, number: str, rows: list[tuple[date, str, float]], balance: float, today: date) -> str:

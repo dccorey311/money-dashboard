@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 SPENDING_KINDS = ("bank", "credit")  # accounts whose transactions are day-to-day money
-KINDS = {"bank": "Bank account", "credit": "Credit card", "investment": "Investments", "property": "Property", "loan": "Loan"}
+KINDS = {"bank": "Bank or debit card", "credit": "Credit card", "investment": "Investments", "property": "Property", "loan": "Loan"}
 
 
 class MoneyError(ValueError):
