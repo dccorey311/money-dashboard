@@ -1,11 +1,15 @@
 """Made-up accounts for trying the app out. They go through the same code as real ones."""
 from __future__ import annotations
 
+import io
+import json
 import random
+import time
 from datetime import date, timedelta
+from email.utils import formatdate
 from pathlib import Path
 
-from . import importer, snaptrade
+from . import importer, research, snaptrade
 from .reports import month_start
 from .store import Store
 
@@ -72,6 +76,49 @@ def _statement(kind: str, number: str, rows: list[tuple[date, str, float]], bala
     tag, top = ("CCSTMTRS", "CCACCTFROM") if kind == "credit" else ("STMTRS", "BANKACCTFROM")
     return (f"<OFX><{tag}><{top}><ACCTID>{number}</{top}><BANKTRANLIST>{items}</BANKTRANLIST>"
             f"<LEDGERBAL><BALAMT>{balance:.2f}<DTASOF>{today:%Y%m%d}</LEDGERBAL></{tag}></OFX>")
+
+
+def _answer(body, status: int = 200):
+    r = io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
+    r.headers, r.status = {}, status
+    return r
+
+
+def fake_desk() -> research.Desk:
+    """A made-up value bot and made-up headlines. Nothing is sent anywhere."""
+    def row(name, verdict, reason, price, low, mid, high, confidence):
+        return {"checking": False, "checked": time.time() - 1500, "error": None, "result": {
+            "name": name, "verdict": verdict, "reason": reason, "price": price, "price_date": date.today().isoformat(), "low": low, "mid": mid, "high": high,
+            "quality": 0.8, "quality_passed": True, "confidence": confidence}}
+    watching = {"AAPL": row("Example Phone Maker", "Overpriced", "The price is well above the middle estimate.", 262.3, 148.0, 176.0, 205.0, "Medium"),
+                "ELF": row("Example Cosmetics", "Possibly underpriced", "The price is a little below the middle estimate.", 81.4, 74.0, 96.0, 121.0, "Low")}
+    briefs = {"AAPL": {"points": [
+        {"topic": "competitive advantages", "point": "Customers tend to stay because its devices and services work together.", "quote": "our example products are designed to work together", "section": "Item 1", "report": "latest"},
+        {"topic": "major risks", "point": "Most assembly happens in a few places, so a disruption there would hurt.", "quote": "substantially all example assembly is performed by a few partners", "section": "Item 1A", "report": "latest"},
+        {"topic": "use of cash", "point": "Spare cash goes mostly to buying back shares.", "quote": "the example company repurchased shares during the year", "section": "Item 5", "report": "latest"}],
+        "dropped": 1, "cost": 0.71, "filed": "2026-11-03", "model": "made-up example"}}
+    titles = {"AAPL": ["Example Phone Maker sets its earnings date", "What Example Phone Maker's services growth hides"],
+              "ELF": ["Example Cosmetics opens in two more countries"], "CELH": ["Example Drinks: shelf space is the story", "Example Drinks signs a new bottler"]}
+
+    def opener(request, timeout):
+        where = request.full_url.partition("//")[2].partition("/")[2]
+        if "seekingalpha.com" in request.full_url:
+            symbol = where.rpartition("/")[2].removesuffix(".xml")
+            items = "".join(f"<item><title>{t}</title><link>https://seekingalpha.com/symbol/{symbol}</link><guid>{symbol}{n}</guid>"
+                            f"<pubDate>{formatdate(time.time() - 9000 * (n * 5 + len(t) % 7 + 1))}</pubDate><sa:author_name>Example Author</sa:author_name></item>"
+                            for n, t in enumerate(titles.get(symbol, [])))
+            return _answer(f'<rss xmlns:sa="https://seekingalpha.com/api/1.0"><channel>{items}</channel></rss>'.encode())
+        body = json.loads(request.data) if request.data else {}
+        if where == "api/watchlist":
+            if body:
+                watching[body["ticker"]] = row("Example Drinks", "Can't value", "Its profits have varied too much to estimate what it's worth.", 47.2, None, None, None, "Low")
+            return _answer({"items": [{"ticker": t, **r} for t, r in watching.items()]})
+        t = where.rpartition("/")[2]
+        if request.method == "POST":
+            briefs.setdefault(t, {**briefs["AAPL"], "points": briefs["AAPL"]["points"][1:]})
+        return _answer({"ticker": t, "brief": briefs.get(t), "writing": False, "error": None, "ready": True, "spent": 0.71, "cap": 5.0})
+
+    return research.Desk("http://demo.invalid", opener)
 
 
 def build(path: Path, today: date | None = None) -> None:

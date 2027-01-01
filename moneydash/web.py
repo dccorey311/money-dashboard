@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flask import Flask, Response, abort, g, jsonify, request, session
 
-from . import auth, importer, insights, reports
+from . import auth, importer, insights, reports, research
 from .categories import CATEGORIES, NONE, TRANSFER, payee, sort_all
 from .snaptrade import Syncer, configured
 from .store import KINDS, MoneyError, Store, cents
@@ -21,7 +21,7 @@ OPEN = {"home", "health", "static", "who", "login", "setup"}
 RANGES = {"1m": 31, "3m": 91, "1y": 365, "5y": 1826, "all": None}
 
 
-def create_app(db_path: Path | str, background: bool = True, demo: bool = False, make_api=None, today=date.today) -> Flask:
+def create_app(db_path: Path | str, background: bool = True, demo: bool = False, make_api=None, today=date.today, desk=None) -> Flask:
     app = Flask(__name__, static_folder="static", static_url_path="/static")
     open_store = lambda: Store(db_path)
     first = open_store()
@@ -34,6 +34,10 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
     if code:
         log.warning("Setup code for choosing your password: %s", code)
     door = auth.Door()
+    if desk is None and demo:
+        from .demo import fake_desk
+        desk = fake_desk()
+    desk = desk or research.Desk()
     syncer = app.extensions["syncer"] = Syncer(open_store, make_api)
     if background and not demo:
         syncer.start()
@@ -166,6 +170,53 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
     def investments():
         return jsonify({**reports.investments(db(), today()),
                         "versus": insights.performance(db(), today(), RANGES.get(request.args.get("range"), None))})
+
+    # ---- research
+
+    def companies() -> tuple[list[dict], list[dict]]:
+        return research.split(reports.investments(db(), today())["holdings"])
+
+    def held(t: str) -> dict:
+        """Only stocks you hold can be looked up, so nothing else can be sent out through here."""
+        return next((s for s in companies()[0] if s["ticker"] == t), None) or abort(404)
+
+    @app.get("/api/research")
+    def research_page():
+        stocks, others = companies()
+        problem, known = None, {}
+        if desk.url:
+            try:
+                known = desk.checked()
+            except MoneyError as e:
+                problem = str(e)
+        return jsonify(stocks=[{**s, "bot": known.get(s["ticker"])} for s in stocks], others=others, connected=bool(desk.url), problem=problem,
+                       bot_url=desk.url or None)
+
+    @app.get("/api/research/news")
+    def research_news():
+        one = request.args.get("ticker")
+        return jsonify(desk.headlines([held(one)] if one else companies()[0]))
+
+    @app.post("/api/research/check")
+    def research_check():
+        wanted, known, failed = body().get("tickers"), desk.checked(), {}
+        if not isinstance(wanted, list):
+            abort(400)
+        mine = [s["ticker"] for s in companies()[0] if s["ticker"] in wanted and s["ticker"] not in known]
+        for t in mine:
+            try:
+                desk.bot("POST", "/api/watchlist", {"ticker": t})
+            except MoneyError as e:
+                failed[t] = str(e)
+        return jsonify(added=len(mine) - len(failed), failed=failed)
+
+    @app.route("/api/research/brief/<t>", methods=["GET", "POST"])
+    def research_brief(t: str):
+        held(t)
+        if request.method == "POST":
+            desk.bot("POST", f"/api/brief/{t}", {})
+        b = desk.bot("GET", f"/api/brief/{t}")
+        return jsonify({k: b.get(k) for k in ("brief", "writing", "error", "ready", "spent", "cap")})
 
     def choices() -> list[str]:
         used = {r["category"] for r in db().all("SELECT category FROM rules UNION SELECT category FROM transactions UNION SELECT category FROM budgets")}

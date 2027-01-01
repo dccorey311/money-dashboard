@@ -37,6 +37,20 @@ To update later, open the stack's editor and choose **Update the stack** with th
 
 Forgot the password? In Portainer, open the container's console and run `python -m moneydash.web reset-password`.
 
+## Research page (optional)
+
+It lists the single stocks you hold, with three things beside them:
+
+- **Estimates** from the [value bot](https://github.com/dccorey311/value-bot). Set `VALUEBOT_URL` to its address, like
+  `http://192.168.1.10:8090`. Choosing **Check** adds the ticker to the value bot's watchlist.
+- **Headlines** from Seeking Alpha's public feeds, each linking back to Seeking Alpha. They're for your personal use only, so don't
+  publish them. They're refreshed at most once an hour, never saved, and never given to Claude.
+- **Briefs** written by Claude from a company's last two annual reports. Set `ANTHROPIC_API_KEY` in the value bot's stack, not here.
+  The value bot holds the monthly spending cap.
+
+Only tickers are sent out, never balances. Seeking Alpha can see which tickers are asked for, and the value bot has no password, so
+anyone on your network can see its watchlist. None of this is advice to buy or sell.
+
 ## Keeping it safe
 
 - This repository is public. Never commit keys, bank files or the database. `.gitignore` leaves out the usual ones.

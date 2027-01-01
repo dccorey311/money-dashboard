@@ -244,6 +244,24 @@ const pages = {
       el("section", { className: "block" }, el("h2", { textContent: "Holdings" }), d.holdings.length ? el("div", { className: "scroll" }, el("table", { className: "stack" }, el("thead", {}, el("tr", {}, ["Holding", "Value", "Shares", "Price", "Gain", "Share of total"].map((t, i) => el("th", { textContent: t, className: i && i < 5 ? "n" : "" })))), el("tbody", {}, rows))) : el("p", { className: "empty", textContent: "No holdings reported." })),
       paid !== 0 && el("section", { className: "block" }, el("h2", { textContent: "Dividends and interest by month" }), columns(d.income.map((m) => ({ name: month(m.month), title: month(m.month, true), values: [m.amount] })), ["Paid"], "Dividends and interest by month"), asTable(["Month", "Paid"], [...d.income].reverse().map((m) => [month(m.month, true), usd(m.amount)])))];
   },
+  async research(q) {
+    const one = new URLSearchParams(q).get("stock"), d = await call("GET", "/api/research");
+    const trouble = d.problem && el("div", { className: "notice warn" }, el("p", { textContent: d.problem }));
+    if (one) return [trouble, ...stockPage(d, one)];
+    if (!d.stocks.length && !d.others.length) return [el("section", { className: "block" }, el("p", { className: "empty" }, "This looks up the stocks you hold, so it needs your Fidelity holdings. ", el("a", { href: "#accounts", textContent: "Connect SnapTrade" })))];
+    const fresh = d.connected && !d.problem ? d.stocks.filter((s) => !s.bot) : [], waiting = d.stocks.some((s) => s.bot?.checking);
+    const table = el("table", { className: "stack" }, el("thead", {}, el("tr", {}, ["Stock", "You hold", "Price", "Estimated worth", "What the value bot says"].map((t, i) => el("th", { textContent: t, className: i && i < 4 ? "n" : "" })))),
+      el("tbody", {}, d.stocks.map((s) => { const r = s.bot?.result; return el("tr", {}, el("td", { className: "wide" }, el("a", { href: `#research?stock=${s.ticker}` }, el("b", { textContent: s.symbol })), el("small", { textContent: s.name })),
+        el("td", { className: "n", data: { l: "You hold" }, textContent: usd(s.value) }), el("td", { className: "n", data: { l: "Price" }, textContent: dollars(r?.price) }), el("td", { className: "n", data: { l: "Worth" }, textContent: worth(r) }),
+        el("td", { className: "wide" }, verdict(s, d), r && el("small", { textContent: r.reason }))); })));
+    if (waiting) refreshSoon(table);
+    return [trouble, !d.connected && connectBot(),
+      el("div", { className: "two" }, el("div", {}, d.stocks.length > 0 && el("section", { className: "block" }, el("header", {}, el("h2", { textContent: "Stocks you hold" }), fresh.length > 0 && checkButton(fresh, fresh.length > 1 ? `Check all ${fresh.length}` : `Check ${fresh[0].symbol}`)), el("div", { className: "scroll" }, table),
+        fresh.length > 0 && el("p", { className: "small muted pad", textContent: "Checking a stock adds its ticker to the value bot's watchlist. The value bot has no password, so anyone on your home network can see that list. Your balances aren't shared." }),
+        el("p", { className: "small muted pad", textContent: "The estimates come from the value bot's own rules and public filings. They can be wrong, and they aren't advice to buy or sell." })),
+        d.others.length > 0 && block("Not looked up", el("p", { className: "small muted pad", textContent: "Funds, crypto and the like don't file company reports, so there's nothing for the value bot to check." }), el("ul", { className: "rows top" }, d.others.map((o) => el("li", { className: "row" }, el("span", {}, o.symbol || o.name, o.symbol && el("small", { textContent: o.name })), el("span", { className: "n muted", textContent: o.kind })))))),
+        d.stocks.length > 0 && el("div", {}, newsBlock()))];
+  },
   async accounts(q, listed) {
     const [d, rules] = await Promise.all([listed, call("GET", "/api/rules")]), kinds = Object.entries(d.kinds);
     const owes = (a) => a.balance == null ? "No balance yet" : ["credit", "loan"].includes(a.kind) && a.balance < 0 ? `${usd(-a.balance)} owed` : other(a.balance, a.currency);
@@ -350,7 +368,7 @@ function sidebar(d, current) {
 const wide = matchMedia("(min-width:1000px)");
 wide.onchange = () => { const d = $("#side details"); if (d) d.open = wide.matches; };
 const title = (text) => { $("#title").textContent = text; document.title = `${text} · Money`; };
-const titles = { overview: "All accounts", transactions: "Transactions", spending: "Spending", investments: "Investments", goals: "Goals", accounts: "Manage accounts", account: "Account" };
+const titles = { overview: "All accounts", transactions: "Transactions", spending: "Spending", investments: "Investments", research: "Research", goals: "Goals", accounts: "Manage accounts", account: "Account" };
 
 function safeBlock(s) {
   const line = (name, amount, note) => el("li", { className: "row" }, el("span", {}, name, note && el("small", { textContent: note })), el("span", { className: "n", textContent: usd(amount) }));
@@ -428,6 +446,64 @@ function versusBlock(v) {
       v.skipped > 0 && el("p", { textContent: `${plural(v.skipped, "day")} left out of both lines, because shares moved without a value or the accounts were empty.` }), v.unsure > 0 && el("p", { textContent: `${plural(v.unsure, "transaction")} had a type the app doesn't recognize. If any were deposits or withdrawals, your return here is off.` }), outside));
 }
 
+// ---- research
+const dollars = (x) => x == null ? "–" : usd(Math.round(x * 100));
+const worth = (r) => r?.low == null || r.high == null ? "–" : `${dollars(r.low)} to ${dollars(r.high)}`;
+const outside = (href, text) => el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: text });
+const verdict = (s, d) => s.bot?.result ? el("b", { textContent: s.bot.result.verdict }) : el("span", { className: "muted", textContent: s.bot?.checking ? "Checking now…" : s.bot?.error || (d.connected ? "Not checked yet" : "–") });
+function refreshSoon(node, wait = 6000) { setTimeout(() => { if (node.isConnected) show(true); }, wait); }
+const checkButton = (stocks, text) => button(text, attempt(async () => {
+  const r = await call("POST", "/api/research/check", { tickers: stocks.map((s) => s.ticker) }), bad = Object.entries(r.failed);
+  await show(true); toast(bad.length ? `${bad[0][0]}: ${bad[0][1]}${bad.length > 1 ? ` ${plural(bad.length - 1, "other stock")} had a problem too.` : ""}` : "The value bot is checking. The first results take a minute or so.");
+}));
+const connectBot = () => block("Connect the value bot", el("div", { className: "pad" }, el("p", {}, "To see what your value bot says about these stocks, set ", el("code", { textContent: "VALUEBOT_URL" }), " to its address in this app's Portainer stack, like ", el("code", { textContent: "http://192.168.1.10:8090" }), ", then update the stack.")));
+
+function newsBlock(stock) {
+  const body = el("div", {}, el("p", { className: "empty muted", textContent: "Loading headlines…" }));
+  call("GET", `/api/research/news${stock ? `?ticker=${stock.ticker}` : ""}`).then((d) => {
+    const when = (at) => new Date(at * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" }), gone = d.missing.map((m) => outside(`https://seekingalpha.com/symbol/${encodeURIComponent(m.replace(/[-/]/g, "."))}`, m));
+    body.replaceChildren(d.items.length ? el("ul", { className: "rows" }, d.items.slice(0, stock ? 20 : 12).map((i) => el("li", { className: "row" }, el("span", {}, outside(i.link, i.title), el("small", { textContent: [!stock && i.symbols.join(", "), i.author, when(i.at)].filter(Boolean).join(" · ") }))))) : el("p", { className: "empty", textContent: gone.length ? "Headlines couldn't be loaded." : "No recent headlines." }),
+      ...(gone.length ? [el("p", { className: "small muted pad" }, "Not loaded right now. Open on Seeking Alpha: ", gone.flatMap((a, n) => n ? [", ", a] : [a]))] : []),
+      el("p", { className: "small muted pad", textContent: `From Seeking Alpha's public feeds, refreshed at most once an hour. Seeking Alpha can see which tickers are asked for.${d.skipped ? ` Your ${plural(d.skipped, "smallest stock")} ${d.skipped === 1 ? "isn't" : "aren't"} included.` : ""}` }));
+  }).catch((e) => body.replaceChildren(el("p", { className: "empty", textContent: e.message })));
+  return block("Headlines", body);
+}
+
+function briefBlock(stock) {
+  const body = el("div"), path = `/api/research/brief/${stock.ticker}`;
+  const draw = (b) => {
+    const ask = (text) => button(text, attempt(async () => draw(await call("POST", path))), b.brief ? "plain" : "main"), used = `${dollars(b.spent)} of this month's ${dollars(b.cap)} limit is used.`, topics = b.brief ? [...new Set(b.brief.points.map((p) => p.topic))] : [];
+    body.replaceChildren(...[
+      b.error && el("div", { className: "pad" }, el("p", { className: "warm", textContent: b.error })),
+      b.writing && el("p", { className: "empty", textContent: "Claude is reading the annual reports. This can take a few minutes. You can leave this page." }),
+      topics.map((t) => [el("h3", { textContent: t[0].toUpperCase() + t.slice(1) }), el("ul", { className: "rows" }, b.brief.points.filter((p) => p.topic === t).map((p) => el("li", { className: "row" }, el("span", {}, p.point, el("small", { textContent: `“${p.quote}” ${p.section}, ${p.report} report` })))))]),
+      b.brief && !topics.length && el("p", { className: "empty", textContent: "Nothing in the brief could be matched to the reports, so it was left out." }),
+      b.brief && el("p", { className: "small muted pad", textContent: `Written by Claude (${b.brief.model}) from the annual report filed ${day(b.brief.filed, true)}. Every quote was found in the filing, but the points are Claude's reading of it.${b.brief.dropped ? ` ${plural(b.brief.dropped, "point")} dropped because the quote couldn't be found.` : ""}` }),
+      !b.brief && !b.writing && b.ready && el("p", { className: "pad", textContent: `Claude can read the last two annual reports and list the strengths, risks and changes, each with a quote. It usually costs $0.50 to $2, billed to your Claude key. ${used}` }),
+      !b.brief && !b.ready && el("p", { className: "empty" }, "Claude isn't set up yet. Add ", el("code", { textContent: "ANTHROPIC_API_KEY" }), " to the value bot's Portainer stack."),
+      b.ready && !b.writing && el("div", { className: "pad" }, ask(b.brief ? "Check for a newer annual report" : "Write a brief"))].flat(3).filter(Boolean));
+    if (b.writing) setTimeout(async () => { if (body.isConnected) { try { draw(await call("GET", path)); } catch (e) { fail(e); } } }, 5000);
+  };
+  const fail = (e) => body.replaceChildren(el("p", { className: "empty", textContent: e.message }));
+  body.append(el("p", { className: "empty muted", textContent: "Loading…" }));
+  call("GET", path).then(draw).catch(fail);
+  return block("Brief from the annual reports", body);
+}
+
+function stockPage(d, ticker) {
+  const s = d.stocks.find((x) => x.ticker === ticker), back = el("p", { className: "back" }, el("a", { href: "#research", textContent: "← All research" }));
+  if (!s) { title("Research"); return [back, el("section", { className: "block" }, el("p", { className: "empty", textContent: `You don't hold ${ticker}, so it isn't looked up here.` }))]; }
+  title(s.name || s.symbol);
+  const r = s.bot?.result, tile = (k, v) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v })), box = block("What the value bot says", el("div", { className: "pad" }, el("p", { className: "mid" }, verdict(s, d)), r && el("p", { textContent: r.reason })),
+    r && el("dl", { className: "tiles pad" }, tile("Price", dollars(r.price)), tile("Estimated worth", worth(r)), tile("Quality checks passed", r.quality == null ? "–" : pct(r.quality)), tile("Confidence", r.confidence || "–")),
+    r && s.bot.error && el("p", { className: "small warm pad", textContent: s.bot.error }),
+    !s.bot && d.connected && !d.problem && el("div", { className: "pad" }, checkButton([s], `Check ${s.symbol}`)),
+    el("p", { className: "small muted pad" }, r?.price_date && `Price from ${day(r.price_date, true)}. `, "An estimate from public filings, not advice. ", r && d.bot_url && !who.demo && outside(`${d.bot_url}/company/${s.ticker}`, "Full report")));
+  if (s.bot?.checking) refreshSoon(box);
+  return [back, el("div", { className: "two" }, el("div", {}, d.connected ? box : connectBot(), s.bot && briefBlock(s)),
+    el("div", {}, block("You hold", el("div", { className: "pad" }, el("p", { className: "mid", textContent: usd(s.value) }), s.share != null && el("p", { className: "small muted", textContent: `${pct(s.share)} of your investments` }))), newsBlock(s)))];
+}
+
 function importer() {
   const area = el("div"), file = el("input", { type: "file", accept: ".qfx,.ofx,.csv,.txt", attrs: { "aria-label": "Choose a file" } });
   let text = "", columns = null, flip = false;
@@ -482,7 +558,7 @@ async function show(quiet) {
   try {
     const listed = call("GET", "/api/accounts"), [nodes, acc] = await Promise.all([pages[key](q, listed), listed]);
     if (mine !== turn) return;
-    if (key !== "account") title(titles[key]);
+    if (key !== "account" && !q.startsWith("stock=")) title(titles[key]);
     sidebar(acc, key === "account" ? new URLSearchParams(q).get("id") : key === "overview" ? "all" : null);
     page.replaceChildren(...[status(acc.sync), ...nodes].flat().filter(Boolean));
     if (quiet) scrollTo({ top: y, behavior: "instant" }); else { scrollTo({ top: 0, behavior: "instant" }); page.focus({ preventScroll: true }); document.getElementById(new URLSearchParams(q).get("go") || "")?.scrollIntoView(); if (!wide.matches) { const s = $("#side details"); if (s) s.open = false; } }
