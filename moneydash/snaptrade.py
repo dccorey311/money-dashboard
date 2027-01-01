@@ -147,7 +147,7 @@ def sync(store: Store, api: SnapTrade, today: date | None = None) -> dict:
     known = {a["id"] for a in accounts}
     for row in store.all("SELECT name, external_id FROM accounts WHERE source='snaptrade' AND hidden=0"):
         if row["external_id"] not in known:
-            problems.append(f"SnapTrade no longer lists {row['name']}, so it has stopped updating. Hide it on the Accounts page if it's closed.")
+            problems.append(f"SnapTrade no longer lists {row['name']}, so it has stopped updating. Hide it on the Manage accounts page if it's closed.")
     sort_all(store)
     result = {"at": now, "ok": not problems, "accounts": len(accounts), "problems": problems}
     store.put("sync", result)

@@ -3,28 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#14181f">
+<meta name="theme-color" content="#151815">
 <title>Money</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<header class="nav" id="nav" hidden>
+<header class="top" id="nav" hidden>
   <div class="inner">
-    <a class="logo" href="#overview" aria-label="Money, overview"><img src="/static/icon.svg" alt="" width="28" height="28"></a>
-    <nav aria-label="Main">
-      <a href="#overview">Overview</a>
-      <a href="#transactions">Transactions</a>
-      <a href="#spending">Spending</a>
-      <a href="#investments">Investments</a>
-      <a href="#accounts">Accounts</a>
-    </nav>
-    <button id="out" type="button">Sign out</button>
+    <a class="brand" href="#overview">Money</a>
+    <form class="search" id="search" role="search"><input type="search" placeholder="Search transactions" aria-label="Search transactions"></form>
+    <button id="out" type="button" class="plain">Sign out</button>
   </div>
 </header>
-<div class="sub" id="sub" hidden><div class="inner"><span id="status" role="status"></span><button id="sync" type="button">Update now</button></div></div>
-<main class="inner body" id="page" tabindex="-1"></main>
+<div class="inner acts" id="sub" hidden>
+  <button id="sync" type="button" class="pill">Update now</button>
+  <a class="pill" href="#accounts?go=import">Import a file</a>
+  <a class="pill" href="#accounts?go=add">Add account</a>
+  <a class="pill" href="#goals?go=new">Set a goal</a>
+  <span id="status" role="status"></span>
+</div>
+<div class="inner frame" id="frame">
+  <aside id="side" hidden></aside>
+  <div class="content">
+    <h1 id="title" hidden></h1>
+    <nav class="tabs" id="tabs" aria-label="Main" hidden>
+      <a href="#overview">Summary</a>
+      <a href="#spending">Spending</a>
+      <a href="#transactions">Transactions</a>
+      <a href="#investments">Investments</a>
+      <a href="#goals">Goals</a>
+      <a href="#accounts">Manage accounts</a>
+    </nav>
+    <main id="page" tabindex="-1"></main>
+  </div>
+</div>
 <footer><div class="inner">Reads your accounts and keeps records. It can't move money or place trades.</div></footer>
 <div id="toast" role="status" hidden></div>
 <div id="tip" hidden></div>

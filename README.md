@@ -6,7 +6,7 @@ records. It can't move money or place trades.
 - **Fidelity** comes from [SnapTrade](https://snaptrade.com/personal) with a free personal key. SnapTrade refreshes accounts
   about once a day. The app checks every six hours.
 - **A Fidelity Cash Management account** counts as a debit card account, so its purchases show under Spending. Change that with
-  **Accounts > Edit** if you use it differently.
+  **Manage accounts > Edit** if you use it differently.
 - **Other banks and cards** can come from files you download from online banking: QFX, OFX or CSV.
 - **Anything else**, like a car, a house or a loan, can be entered by hand.
 
@@ -48,9 +48,15 @@ Forgot the password? In Portainer, open the container's console and run `python 
 ## How the figures work
 
 - **Bank and card balances** start from the latest balance in a file and add the transactions after it. If the balances in two
-  files don't agree with the transactions between them, the Accounts page says so.
+  files don't agree with the transactions between them, the Manage accounts page says so.
 - **Fidelity balance history** starts the day SnapTrade is connected. Earlier balances aren't filled in, but earlier transactions are.
+- **The change beside an investment account** is its latest market move. It's left out when money went in or out around that day, because
+  the two can't be told apart.
+- **IRA deposits** are counted by the day they were made. The limits are for people under 50 and sit in `IRA_LIMITS` in `insights.py`, which
+  needs a new line each year.
 - **Transfers** between your own accounts don't count as income or spending.
+- **Paying the Fidelity Visa** from your Cash Management account counts as a transfer, because the purchases are counted already. Cash back
+  from the card counts as income.
 - **Categories** come from keywords. Change one and the app offers to do the same for everything from that payee.
 - **Repeating payments** are found by pattern and can be wrong. Choose **Not regular** to drop one.
 - **Safe to spend** is cash in bank and debit accounts, less what you owe on cards, what you've set aside for goals, and the bills

@@ -1,6 +1,7 @@
 """Safe-to-spend, savings goals, the monthly summary and the S&P 500 comparison. Plain arithmetic on stored records."""
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
@@ -124,6 +125,48 @@ def summary(store: Store, month: str, today: date) -> dict:
 MOVES = {"CONTRIBUTION", "WITHDRAWAL", "TRANSFER", "DEPOSIT"}
 SHARES = {"EXTERNAL_ASSET_TRANSFER_IN": 1, "EXTERNAL_ASSET_TRANSFER_OUT": -1}
 LEAST = 7
+
+
+def _moved(t: dict) -> bool:
+    """Whether a transaction could have changed a balance by something other than the market."""
+    if t["type"] in MOVES or t["type"] in SHARES:
+        return True
+    return bool(t["type"] not in BROKER and t["type"] not in TRADES and t["amount"] and "core account" not in t["description"].lower())
+
+
+def changes(store: Store, today: date) -> dict[int, dict]:
+    """The latest market move in each investment account. Left out when money moved around then, because it can't be told apart."""
+    out = {}
+    for a, h in _counted(store):
+        if a["kind"] != "investment" or a["source"] != "snaptrade" or not h.days:
+            continue
+        last, i = h.amounts[-1], len(h.days) - 2
+        while i >= 0 and h.amounts[i] == last:  # the app checks more often than SnapTrade refreshes
+            i -= 1
+        if i < 0 or h.amounts[i] <= 0 or (today - date.fromisoformat(h.days[i])).days > 5:
+            continue
+        early = (date.fromisoformat(h.days[i]) - timedelta(days=1)).isoformat()  # a balance can show a deposit a day late
+        near = store.all("SELECT type, amount, description FROM transactions WHERE account_id=? AND day>=? AND day<=?", a["id"], early, h.days[-1])
+        if not any(_moved(t) for t in near):
+            out[a["id"]] = {"amount": last - h.amounts[i], "part": (last - h.amounts[i]) / h.amounts[i], "since": h.days[i]}
+    return out
+
+
+# ---- IRA deposits
+
+IRA, NOT_IRA = re.compile(r"\bira\b", re.I), re.compile(r"\b(sep|simple|inherited|beneficiary)\b", re.I)
+IRA_LIMITS = {2026: 750000, 2027: 750000}  # for people under 50; add each year's when the IRS announces it
+
+
+def ira(store: Store, today: date) -> list[dict]:
+    """Deposits into IRAs by calendar year. Nothing in the data says which tax year a deposit was meant for."""
+    ids = [a["id"] for a, _ in _counted(store) if a["source"] == "snaptrade" and IRA.search(a["name"]) and not NOT_IRA.search(a["name"])]
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    return [{"year": y, "limit": IRA_LIMITS.get(y), "amount": store.one(
+        "SELECT COALESCE(SUM(amount),0) n FROM transactions WHERE amount>0 AND symbol='' AND type IN ('CONTRIBUTION','DEPOSIT','TRANSFER') "
+        f"AND substr(day,1,4)=? AND account_id IN ({marks})", str(y), *ids)["n"]} for y in (today.year, today.year - 1)]
 
 
 def performance(store: Store, today: date, days: int | None) -> dict | None:

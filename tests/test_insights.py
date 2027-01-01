@@ -72,6 +72,23 @@ def test_a_bill_that_swings_still_counts_but_lunch_is_no_subscription(store):
     assert insights.safe_to_spend(store, TODAY)["due"] == 13000 + 1485
 
 
+def test_a_bill_that_moves_to_another_account_is_still_one_bill(store):
+    a, b = account(store), account(store, "credit", name="Visa")
+    add(store, a, *[(f"2026-{m:02d}-03", "NETFLIX", -1799) for m in (9, 10, 11)])
+    add(store, b, ("2026-12-03", "NETFLIX.COM", -1799))
+    assert find(store, "netflix") is None  # a different wording is a different payee
+    add(store, b, ("2026-12-04", "NETFLIX", -1799))
+    r = [r for r in reports.recurring(store, TODAY) if r["payee"] == "netflix"]
+    assert len(r) == 1 and r[0]["account"] == "Visa" and r[0]["next"] == "2027-01-04"
+
+
+def test_the_same_payee_in_two_accounts_at_once_stays_two_bills(store):
+    a, b = account(store), account(store, "credit", name="Visa")
+    for i in (a, b):
+        add(store, i, *[(f"2026-{m:02d}-03", "NETFLIX", -1799) for m in (9, 10, 11, 12)])
+    assert len(reports.recurring(store, TODAY)) == 2
+
+
 # ---- safe to spend
 
 def test_safe_to_spend_adds_up(store):
@@ -300,3 +317,52 @@ def test_demo_shows_every_feature(tmp_path):
     o, s, i = (c.get(f"/api/{p}").json for p in ("overview", "spending", "investments"))
     assert o["safe"]["payday"] and len(o["goals"]) == 2 and s["summary"]["before"] and i["versus"]["ready"] and not i["versus"]["unsure"]
     assert {r["name"] for r in s["recurring"] if r["subscription"]} >= {"Netflix.com", "Spotify Usa"}
+
+
+# ---- the Summary page
+
+def invested(store, name="Roth IRA", kind="investment"):
+    return account(store, kind, "snaptrade", name)
+
+
+def test_market_change_skips_repeated_balances(store):
+    a = invested(store)
+    balance(store, a, ("2026-12-26", 90000), ("2026-12-27", 100000), ("2026-12-28", 99000), ("2026-12-29", 99000))
+    assert insights.changes(store, TODAY) == {a: {"amount": -1000, "part": -0.01, "since": "2026-12-27"}}
+
+
+def test_market_change_is_unknown_when_money_moved(store):
+    a, b = invested(store), invested(store, "Individual")
+    for i in (a, b):
+        balance(store, i, ("2026-12-28", 100000), ("2026-12-29", 130000))
+    moved(store, a, "2026-12-27", "CONTRIBUTION", 30000)  # the balance caught up late
+    moved(store, b, "2026-12-29", "DIVIDEND", 100)
+    assert set(insights.changes(store, TODAY)) == {b}
+
+
+def test_ira_deposits_by_year(store):
+    a, b = invested(store), invested(store, "Individual")
+    for i in (a, b):
+        moved(store, i, "2026-03-01", "CONTRIBUTION", 20000)
+    moved(store, a, "2026-04-01", "DIVIDEND", 500)
+    moved(store, a, "2025-04-01", "CONTRIBUTION", 100)
+    assert insights.ira(store, TODAY) == [{"year": 2026, "limit": 750000, "amount": 20000}, {"year": 2025, "limit": None, "amount": 100}]
+
+
+def test_early_in_a_month_the_last_one_shows(store):
+    a = account(store)
+    add(store, a, ("2026-12-20", "VONS", -5000), ("2026-12-21", "REDEMPTION FROM CORE ACCOUNT", 5000))
+    s = reports.spent(store, date(2027, 1, 1))
+    assert (s["month"], s["running"], s["total"]) == ("2026-12", False, 5000)
+    assert [r["description"] for r in reports.recent(store, 6)] == ["VONS"]
+
+
+def test_one_account_page(tmp_path):
+    build(tmp_path / "d.sqlite3", TODAY)
+    c = create_app(tmp_path / "d.sqlite3", demo=True, today=lambda: TODAY).test_client()
+    rows = {a["name"]: a for a in c.get("/api/accounts").json["accounts"]}
+    d = c.get(f"/api/accounts/{rows['Roth IRA']['id']}?range=3m").json
+    assert d["account"]["balance"] == rows["Roth IRA"]["balance"] == d["history"]["points"][-1]["amount"]
+    assert d["holdings"] and {r["account"] for r in d["recent"]} == {"Roth IRA"}
+    assert c.get("/api/accounts/999").status_code == 400
+    assert c.get("/api/goals").json["places"] and c.get("/api/overview").json["spent"]["categories"]

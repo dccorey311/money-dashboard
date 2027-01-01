@@ -74,11 +74,11 @@ function chart(draw) {
 const asTable = (heads, rows) => el("details", {}, el("summary", { textContent: "Show as a table" }), el("div", { className: "scroll" },
   el("table", {}, el("thead", {}, el("tr", {}, heads.map((h, i) => el("th", { textContent: h, className: i ? "n" : "" })))), el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c, i) => el("td", { textContent: c, className: i ? "n" : "" }))))))));
 
-function lineChart(points, joined, label, { fmt = usd, axis = short, names } = {}) {
+function lineChart(points, joined, label, { fmt = usd, axis = short, names, h = 250 } = {}) {
   // names: [first, second] when each point also has an `other` value, drawn in orange.
   return chart((w) => {
-    const h = 250, left = 58, right = 12, top = 12, bottom = 24, t = (d) => Date.parse(d);
-    const values = points.map((p) => p.amount), all = names ? values.concat(points.map((p) => p.other)) : values, scale = ticks(Math.min(...all), Math.max(...all)), low = scale[0], high = scale.at(-1);
+    const left = 58, right = 12, top = 12, bottom = 24, t = (d) => Date.parse(d);
+    const values = points.map((p) => p.amount), all = names ? values.concat(points.map((p) => p.other)) : values, scale = ticks(Math.min(...all), Math.max(...all), h < 220 ? 3 : 4), low = scale[0], high = scale.at(-1);
     const t0 = t(points[0].day), t1 = t(points.at(-1).day) || t0 + 1;
     const x = (d) => left + (w - left - right) * (t1 === t0 ? 1 : (t(d) - t0) / (t1 - t0)), y = (v) => top + (h - top - bottom) * (1 - (v - low) / (high - low || 1));
     const root = svg("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img", tabindex: 0, "aria-label": `${label}: ${names ? `${names[0]} ` : ""}${fmt(values[0])} on ${day(points[0].day, true)}, ${fmt(values.at(-1))}${names ? `, and ${names[1]} ${fmt(points.at(-1).other)}` : ""} on ${day(points.at(-1).day, true)}. Use the arrow keys to step through.` });
@@ -142,27 +142,33 @@ const flowChart = (flow, pick) => [
 
 // ---- pages
 const pages = {
-  async overview() {
-    const d = await call("GET", `/api/overview?range=${keep.range}&group=${keep.group}`);
-    if (d.net == null) return [el("h1", { textContent: "Overview" }), el("section", { className: "block" }, el("p", { className: "empty" }, "Nothing to show yet. ", el("a", { href: "#accounts", textContent: "Connect Fidelity or import a bank file" }), " to begin."))];
-    const h = d.history, now = d.flow.at(-1), last = d.flow.at(-2);
-    const picks = (name, list) => el("div", { className: "picks", attrs: { role: "group", "aria-label": name === "range" ? "Time range" : "Accounts in the chart" } }, list.map(([v, t]) => el("button", { type: "button", textContent: t, attrs: { "aria-pressed": keep[name] === v }, onclick: () => { keep[name] = v; show(true); } })));
-    return [el("h1", { className: "sr", textContent: "Overview" }),
-      d.left_out.length > 0 && el("div", { className: "notice warn" }, el("p", {}, `Not in these totals: ${d.left_out.map((l) => `${l.name} (${l.why})`).join(", ")}. `, el("a", { href: "#accounts", textContent: "Accounts" }))),
-      el("section", { className: "block" },
-        el("div", { className: "worth" }, el("div", {}, el("p", { className: "muted", textContent: "Net worth" }), el("p", { className: "big", textContent: usd(d.net) })),
-          el("dl", { className: "tiles" }, d.groups.map((g) => el("div", {}, el("dt", { textContent: g.name }), el("dd", { textContent: usd(g.amount) }))))),
-        el("div", { className: "pad side apart" }, picks("group", [["all", "Everything"], ["spending", "Cash and cards"], ["investments", "Investments"]]), picks("range", [["3m", "3 months"], ["1y", "1 year"], ["5y", "5 years"], ["all", "All"]])),
-        h.points.length > 1 ? [el("p", { className: "small muted pad" }, h.change != null && [`${h.change < 0 ? "Down" : "Up"} ${usd(Math.abs(h.change))} since ${day(h.since, true)}, counting money you put in or took out.`], h.joined.length > 0 && ` Dashed lines mark accounts being added (${h.joined.map((j) => j.name).join(", ")}), so jumps there aren't gains.`),
-          lineChart(h.points, h.joined, "Balance over time"), asTable(["Date", "Total"], [...h.points].reverse().map((p) => [day(p.day, true), usd(p.amount)]))]
-          : el("p", { className: "empty", textContent: h.points.length ? "The chart begins once there are two days of balances." : "No balances for these accounts yet." })),
-      el("div", { className: "two flip" },
-        el("div", {}, goalsBlock(d.goals, d.places), d.flow.length ? el("section", { className: "block" }, el("h2", { textContent: "Money in and out" }), flowChart(d.flow, (r) => { location.hash = `#spending?month=${r.key}`; }))
-          : block("Money in and out", el("p", { className: "empty" }, "This needs bank or card transactions. ", el("a", { href: "#accounts", textContent: "Import a file" })))),
-        el("div", {}, d.safe && safeBlock(d.safe), now && block("This month so far", el("ul", { className: "rows" }, [["In", now.in], ["Out", now.out], ["Left over", now.in - now.out]].map(([k, v]) => el("li", { className: "row" }, el("span", { textContent: k }), el("span", { className: "n" }, el("b", { textContent: usd(v) })))),
-          last && el("li", { className: "row small muted" }, el("span", { textContent: `Spent in ${month(last.month, true)}` }), el("span", { className: "n", textContent: usd(last.out) })),
-          d.unsorted > 0 && el("li", { className: "row" }, el("a", { href: "#transactions?category=Uncategorized", textContent: `${plural(d.unsorted, "transaction")} to sort` })))),
+  async overview(q, listed) {
+    const [d, { accounts }] = await Promise.all([call("GET", `/api/overview?range=${keep.range}&group=${keep.group}`), listed]);
+    if (d.net == null) return [el("section", { className: "block" }, el("p", { className: "empty" }, "Nothing to show yet. ", el("a", { href: "#accounts", textContent: "Connect Fidelity or import a bank file" }), " to begin."))];
+    const owed = -d.groups.filter((g) => ["credit", "loan"].includes(g.kind)).reduce((n, g) => n + g.amount, 0);
+    return [
+      d.left_out.length > 0 && el("div", { className: "notice warn" }, el("p", {}, `Not in these totals: ${d.left_out.map((l) => `${l.name} (${l.why})`).join(", ")}. `, el("a", { href: "#accounts", textContent: "Manage accounts" }))),
+      flowBlock(accounts, d),
+      el("div", { className: "three" },
+        el("div", {}, el("section", { className: "block" }, el("header", {}, el("h2", { textContent: "Net worth" }), groupPick()), el("div", { className: "pad" }, el("p", { className: "mid", textContent: usd(d.net) }), marketMove(accounts),
+          owed > 0 && el("p", { className: "small muted", textContent: `${usd(d.net + owed)} in accounts, less ${usd(owed)} owed` })), historyPart(d.history, "overview")),
+          d.ira.length > 0 && iraBlock(d.ira)),
+        el("div", {}, d.safe && safeBlock(d.safe), spentBlock(d.spent, d.unsorted)),
+        el("div", {}, recentBlock(d.recent, "#transactions"), d.goals.length > 0 && goalsShort(d.goals),
           d.bills.length > 0 && block("Expected in the next 30 days", bills(d.bills), el("p", { className: "small muted pad", textContent: "Worked out from past payments, so dates and amounts can differ." }))))];
+  },
+  async account(q) {
+    const id = new URLSearchParams(q).get("id"), d = await call("GET", `/api/accounts/${encodeURIComponent(id)}?range=${keep.range}`), a = d.account, debt = ["credit", "loan"].includes(a.kind) && a.balance < 0;
+    title(a.name);
+    return [el("div", { className: "two" },
+      el("div", {}, el("section", { className: "block" }, el("h2", { textContent: debt ? "Owed" : "Balance" }), el("div", { className: "pad" }, el("p", { className: "mid", textContent: a.balance == null ? "No balance yet" : other(debt ? -a.balance : a.balance, a.currency) }), a.change && moved(a.change),
+        el("p", { className: "small muted", textContent: [a.institution, a.mask && `ending ${a.mask}`, a.balance_day && `balance from ${day(a.balance_day, true)}`].filter(Boolean).join(", ") })), historyPart(d.history, "account")),
+        d.holdings.length > 0 && block("Holdings", el("ul", { className: "rows" }, d.holdings.map((h) => el("li", { className: "row" }, el("span", {}, h.symbol || h.name, h.symbol && el("small", { textContent: h.name })), el("span", { className: "n" }, h.value == null ? "–" : other(h.value, h.currency), h.value != null && h.cost > 0 && el("small", { className: h.value < h.cost ? "bad" : "good", textContent: `${signed(h.value - h.cost)} since you bought` }))))))),
+      el("div", {}, recentBlock(d.recent, `#transactions?account=${a.id}`, a)))];
+  },
+  async goals(q) {
+    const d = await call("GET", "/api/goals");
+    return [goalsBlock(d.goals, d.places, new URLSearchParams(q).get("go") === "new")];
   },
   async transactions(q) {
     const params = new URLSearchParams(q), path = (o) => { const p = new URLSearchParams(params); if (o) p.set("offset", o); return `/api/transactions?${p}`; };
@@ -183,7 +189,7 @@ const pages = {
     more.hidden = d.rows.length >= d.total;
     const search = el("input", { type: "search", placeholder: "Search transactions", value: params.get("q") || "", attrs: { "aria-label": "Search transactions" }, onchange: (e) => set("q", e.target.value.trim()) });
     const picker = (label, k, list) => el("select", { attrs: { "aria-label": label }, onchange: (e) => set(k, e.target.value) }, options([["", label], ...list], params.get(k) || ""));
-    return [el("h1", { textContent: "Transactions" }), el("div", { className: "filters" }, search, picker("All categories", "category", d.choices), picker("All accounts", "account", d.accounts.map((a) => [a.id, a.name])),
+    return [el("div", { className: "filters" }, search, picker("All categories", "category", d.choices), picker("All accounts", "account", d.accounts.map((a) => [a.id, a.name])),
       el("input", { type: "month", value: params.get("month") || "", attrs: { "aria-label": "Month" }, onchange: (e) => set("month", e.target.value) }), params.size > 0 && button("Clear", () => { location.hash = "#transactions"; }, "plain")),
       el("section", { className: "block" }, el("header", {}, el("h2", { textContent: plural(d.total, "transaction") }), d.total > 0 && el("a", { href: `/api/export?${params}`, textContent: "Download as CSV" })),
         d.total ? el("table", { className: "stack" }, el("thead", {}, el("tr", {}, ["Date", "Amount", "Description", "Category"].map((t, i) => el("th", { textContent: t, className: i === 1 ? "n" : "" })))), body) : el("p", { className: "empty", textContent: params.size ? "Nothing matches. Try fewer filters." : "No transactions yet." }),
@@ -192,7 +198,7 @@ const pages = {
   async spending(q) {
     const chosen = new URLSearchParams(q).get("month"), d = await call("GET", `/api/spending${chosen ? `?month=${encodeURIComponent(chosen)}` : ""}`);
     const go = (m) => { location.hash = `#spending?month=${m}`; }, step = (n) => { const [y, m] = d.month.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + n, 15)).toISOString().slice(0, 7); };
-    if (!d.flow.length) return [el("h1", { textContent: "Spending" }), el("section", { className: "block" }, el("p", { className: "empty" }, "This needs bank or card transactions. ", el("a", { href: "#accounts", textContent: "Import a file" })))];
+    if (!d.flow.length) return [el("section", { className: "block" }, el("p", { className: "empty" }, "This needs bank or card transactions. ", el("a", { href: "#accounts", textContent: "Import a file" })))];
     const top = Math.max(1, ...d.categories.flatMap((c) => [c.spent, c.budget || 0])), first = d.flow[0].month, used = new Set(d.categories.map((c) => c.category));
     const save = (category) => attempt(async (e) => { await call("PUT", "/api/budgets", { category, amount: e.target.value }); await show(true); });
     const line = (c) => {
@@ -208,7 +214,7 @@ const pages = {
     const add = el("select", { attrs: { "aria-label": "Add a budget for another category" }, onchange: attempt(async (e) => { const c = e.target.value, a = prompt(`Monthly budget for ${c}`); e.target.value = ""; if (a) { await call("PUT", "/api/budgets", { category: c, amount: a }); await show(true); } }) },
       options([["", "Budget another category…"], ...d.choices.filter((c) => !used.has(c) && !["Transfer", "Uncategorized", "Income", "Interest & dividends"].includes(c))], ""));
     const subs = d.recurring.filter((r) => r.subscription).sort((a, b) => b.yearly - a.yearly), rest = d.recurring.filter((r) => !r.subscription), sum = (l, k) => l.reduce((s, r) => s + r[k], 0);
-    return [el("header", { className: "filters" }, el("h1", { textContent: `Spending in ${month(d.month, true)}` }), el("span", { className: "side" }, el("button", { type: "button", textContent: "Earlier", disabled: d.month <= first, onclick: () => go(step(-1)) }), el("button", { type: "button", textContent: "Later", disabled: d.running, onclick: () => go(step(1)) }))),
+    return [el("header", { className: "filters" }, el("h2", { textContent: month(d.month, true) }), el("span", { className: "side" }, el("button", { type: "button", textContent: "Earlier", disabled: d.month <= first, onclick: () => go(step(-1)) }), el("button", { type: "button", textContent: "Later", disabled: d.running, onclick: () => go(step(1)) }))),
       el("section", { className: "block" }, el("header", {}, el("h2", { textContent: `${usd(d.total)} spent${d.running ? " so far" : ""}` }), add),
         d.categories.length ? [el("div", { className: "cat top" }, ["Category", "", "Spent", d.usual_months ? `Usual (${d.usual_months}-mo. avg.)` : "Usual", "Monthly budget"].map((t, i) => el("span", { textContent: t, className: i > 1 ? "n" : "" }))), d.categories.map(line)] : el("p", { className: "empty", textContent: "No spending recorded for this month." })),
       el("div", { className: "two" }, el("div", {}, summaryBlock(d.summary, d.month, d.running), el("section", { className: "block" }, el("h2", { textContent: "Month by month" }), flowChart(d.flow, (r) => go(r.key)))),
@@ -220,7 +226,7 @@ const pages = {
   },
   async investments() {
     const d = await call("GET", `/api/investments?range=${keep.versus}`);
-    if (d.total == null && !d.holdings.length) return [el("h1", { textContent: "Investments" }), el("section", { className: "block" }, el("p", { className: "empty" }, "Your Fidelity holdings show here once SnapTrade is connected. ", el("a", { href: "#accounts", textContent: "Set it up" })))];
+    if (d.total == null && !d.holdings.length) return [el("section", { className: "block" }, el("p", { className: "empty" }, "Your Fidelity holdings show here once SnapTrade is connected. ", el("a", { href: "#accounts", textContent: "Set it up" })))];
     const paid = d.income.reduce((s, m) => s + m.amount, 0), tile = (k, v, c) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v, className: c || "" }));
     const rows = d.holdings.map((h) => {
       const bar = el("span", { className: "bar" }); bar.style.width = `${Math.max(0, h.share || 0) * 100}%`;
@@ -231,15 +237,15 @@ const pages = {
         el("td", { className: "n", data: { l: "Gain" } }, el("span", { className: h.gain > 0 ? "good" : h.gain < 0 ? "bad" : "", textContent: h.gain == null ? "–" : signed(h.gain) }), h.gain != null && el("small", { textContent: `${h.gain_part > 0 ? "+" : ""}${pct(h.gain_part)}` })),
         el("td", { className: "wide share" }, bar, el("small", { textContent: `${pct(h.share)} of the total` })));
     });
-    return [el("h1", { textContent: "Investments" }), el("section", { className: "block" }, el("div", { className: "worth" }, el("div", {}, el("p", { className: "muted", textContent: "Total invested, with cash" }), el("p", { className: "big", textContent: usd(d.total) })),
+    return [el("section", { className: "block" }, el("div", { className: "worth" }, el("div", {}, el("p", { className: "muted", textContent: "Total invested, with cash" }), el("p", { className: "big", textContent: usd(d.total) })),
       el("dl", { className: "tiles" }, tile("Unrealized gain", d.gain == null ? "–" : signed(d.gain), d.gain > 0 ? "good" : d.gain < 0 ? "bad" : ""), tile("Cash", usd(d.cash)), tile("Dividends and interest, 12 months", usd(paid)))),
       el("p", { className: "small muted pad" }, d.gain != null && `The gain covers the ${plural(d.gain_covers, "holding")} with a known purchase price. `, d.other !== 0 && `${usd(d.other)} of the balance isn't broken down by SnapTrade.`)),
       d.versus && versusBlock(d.versus),
       el("section", { className: "block" }, el("h2", { textContent: "Holdings" }), d.holdings.length ? el("div", { className: "scroll" }, el("table", { className: "stack" }, el("thead", {}, el("tr", {}, ["Holding", "Value", "Shares", "Price", "Gain", "Share of total"].map((t, i) => el("th", { textContent: t, className: i && i < 5 ? "n" : "" })))), el("tbody", {}, rows))) : el("p", { className: "empty", textContent: "No holdings reported." })),
       paid !== 0 && el("section", { className: "block" }, el("h2", { textContent: "Dividends and interest by month" }), columns(d.income.map((m) => ({ name: month(m.month), title: month(m.month, true), values: [m.amount] })), ["Paid"], "Dividends and interest by month"), asTable(["Month", "Paid"], [...d.income].reverse().map((m) => [month(m.month, true), usd(m.amount)])))];
   },
-  async accounts() {
-    const [d, rules] = await Promise.all([call("GET", "/api/accounts"), call("GET", "/api/rules")]), kinds = Object.entries(d.kinds);
+  async accounts(q, listed) {
+    const [d, rules] = await Promise.all([listed, call("GET", "/api/rules")]), kinds = Object.entries(d.kinds);
     const owes = (a) => a.balance == null ? "No balance yet" : ["credit", "loan"].includes(a.kind) && a.balance < 0 ? `${usd(-a.balance)} owed` : other(a.balance, a.currency);
     const from = { snaptrade: "SnapTrade", file: "Imported files", manual: "Entered by hand" };
     const line = (a) => {
@@ -258,16 +264,16 @@ const pages = {
     };
     const add = { name: el("input", { required: true, maxLength: 60, placeholder: "Car, house, student loan" }), kind: el("select", {}, options(kinds, "property")), balance: el("input", { inputMode: "decimal", required: true, placeholder: "12000" }) };
     const pw = { old: el("input", { type: "password", autocomplete: "current-password", required: true }), new: el("input", { type: "password", autocomplete: "new-password", required: true, minLength: 10 }) };
-    return [el("h1", { textContent: "Accounts" }), !d.sync.configured && block("Connect Fidelity with SnapTrade", el("div", { className: "pad" }, el("ol", { className: "steps" },
+    return [!d.sync.configured && block("Connect Fidelity with SnapTrade", el("div", { className: "pad" }, el("ol", { className: "steps" },
       el("li", {}, "Make a free personal account at ", link("https://dashboard.snaptrade.com/signup"), " and turn on two-factor sign-in."),
       el("li", {}, "In that dashboard, connect Fidelity. Choose read-only if it asks."),
       el("li", {}, "Create a personal API key at ", link("https://dashboard.snaptrade.com/api-key"), "."),
       el("li", {}, "In Portainer, open this stack and add two environment variables: ", el("code", { textContent: "SNAPTRADE_CLIENT_ID" }), " and ", el("code", { textContent: "SNAPTRADE_CONSUMER_KEY" }), "."),
       el("li", {}, "Update the stack. Your accounts appear here within a few minutes.")))),
       el("section", { className: "block" }, el("h2", { textContent: "Your accounts" }), d.accounts.length ? d.accounts.map(line) : el("p", { className: "empty", textContent: "None yet." })),
-      block("Import a bank or card file", importer()),
-      el("div", { className: "two" }, block("Add something by hand", el("form", { className: "lines pad", onsubmit: attempt(async () => { await call("POST", "/api/accounts", { name: add.name.value, kind: add.kind.value, balance: add.balance.value }); await show(true); toast("Added."); }) },
-        el("label", {}, "Name", add.name), el("label", {}, "Kind", add.kind), el("label", {}, "What it's worth, or what you owe on it", add.balance), el("div", {}, el("button", { type: "submit", className: "main", textContent: "Add" })))),
+      Object.assign(block("Import a bank or card file", importer()), { id: "import" }),
+      el("div", { className: "two" }, Object.assign(block("Add something by hand", el("form", { className: "lines pad", onsubmit: attempt(async () => { await call("POST", "/api/accounts", { name: add.name.value, kind: add.kind.value, balance: add.balance.value }); await show(true); toast("Added."); }) },
+        el("label", {}, "Name", add.name), el("label", {}, "Kind", add.kind), el("label", {}, "What it's worth, or what you owe on it", add.balance), el("div", {}, el("button", { type: "submit", className: "main", textContent: "Add" })))), { id: "add" }),
       el("div", {}, rules.length > 0 && block("Your sorting rules", el("ul", { className: "rows" }, rules.map((r) => el("li", { className: "row" }, el("span", {}, r.payee, el("small", { textContent: r.category })), button("Remove", attempt(async () => { await call("DELETE", `/api/rules?payee=${encodeURIComponent(r.payee)}`); await show(true); }), "plain"))))),
         !who.demo && block("Change password", el("form", { className: "lines pad", onsubmit: attempt(async (e) => { await call("POST", "/api/password", { old: pw.old.value, new: pw.new.value }); e.target?.reset?.(); toast("Password changed. Other devices are signed out."); }) },
           el("label", {}, "Current password", pw.old), el("label", {}, "New password, 10 characters or more", pw.new), el("div", {}, el("button", { type: "submit", textContent: "Change password" }))))))];
@@ -280,6 +286,72 @@ const bills = (list, full) => el("ul", { className: "rows" }, list.map((b) => el
   full && button("Not regular", attempt(async () => { await call("PUT", "/api/ignored", { payee: b.payee, name: b.name }); await show(true); toast(`${b.name} is off the list.`, "Undo", attempt(async () => { await call("DELETE", `/api/ignored?payee=${encodeURIComponent(b.payee)}`); await show(true); })); }), "plain tight")),
   el("span", { className: "n" }, usd(b.amount), full ? b.every !== "year" && el("small", { textContent: `${usd(b.yearly, true)} a year` }) : !b.varies && b.amount !== b.previous && el("small", { textContent: `was ${usd(b.previous)}` })))));
 
+// ---- Summary pieces
+const ranges = [["1m", "1M"], ["3m", "3M"], ["1y", "1Y"], ["5y", "5Y"], ["all", "All"]];
+const moved = (c) => el("p", { className: "small" }, el("span", { className: c.amount < 0 ? "bad" : c.amount > 0 ? "good" : "", textContent: `${signed(c.amount)} (${c.amount > 0 ? "+" : ""}${(c.part * 100).toFixed(2)}%)` }), el("span", { className: "muted", textContent: ` since ${day(c.since)}` }));
+function marketMove(accounts) {
+  const list = accounts.filter((a) => a.change && !a.hidden), amount = list.reduce((n, a) => n + a.change.amount, 0), since = list.map((a) => a.change.since).sort()[0];
+  return list.length > 0 && el("p", { className: "small" }, el("span", { className: amount < 0 ? "bad" : amount > 0 ? "good" : "", textContent: signed(amount) }), el("span", { className: "muted", textContent: ` in investments since ${day(since)}` }));
+}
+const groupPick = () => el("select", { className: "slim", attrs: { "aria-label": "Accounts in the chart" }, onchange: (e) => { keep.group = e.target.value; show(true); } }, options([["all", "Chart everything"], ["spending", "Chart cash and cards"], ["investments", "Chart investments"]], keep.group));
+function historyPart(h, where) {
+  const picks = el("div", { className: "picks middle", attrs: { role: "group", "aria-label": "Time range" } }, ranges.map(([v, t]) => el("button", { type: "button", textContent: t, attrs: { "aria-pressed": keep.range === v }, onclick: () => { keep.range = v; show(true); } })));
+  if (h.points.length < 2) return el("p", { className: "small muted pad", textContent: h.points.length ? "The chart begins once there are two days of balances." : "No balance history yet." });
+  return [lineChart(h.points, h.joined, "Balance over time", { h: where === "overview" ? 190 : 250 }), picks,
+    el("p", { className: "small muted pad" }, h.change != null && `${h.change < 0 ? "Down" : "Up"} ${usd(Math.abs(h.change))} since ${day(h.since, true)}, counting money you put in or took out.`, h.joined.length > 0 && ` Dashed lines mark accounts being added (${h.joined.map((j) => j.name).join(", ")}), so jumps there aren't gains.`),
+    asTable(["Date", "Total"], [...h.points].reverse().map((p) => [day(p.day, true), usd(p.amount)]))];
+}
+function recentBlock(list, more, one) {
+  const note = (r) => [day(r.day), !one && r.account, r.category === "Transfer" ? (one?.kind === "investment" ? "" : "not counted") : r.category === "Uncategorized" ? "" : r.category].filter(Boolean).join(" · ");
+  return block("Recent activity", list.length ? el("ul", { className: "rows" }, list.map((r) => el("li", { className: "row" }, el("span", {}, r.description, el("small", { textContent: note(r) })), el("span", { className: "n", textContent: (r.amount > 0 ? "+" : "") + other(r.amount, r.currency) })))) : el("p", { className: "empty", textContent: "No transactions yet." }),
+    list.length > 0 && el("p", { className: "pad" }, el("a", { className: "out", href: more, textContent: "All transactions" })));
+}
+function spentBlock(s, unsorted) {
+  if (!s) return block("Spending", el("p", { className: "empty" }, "This needs bank or card transactions. ", el("a", { href: "#accounts?go=import", textContent: "Import a file" })));
+  const top = Math.max(...s.categories.map((c) => c.spent));
+  return block(`Spending in ${month(s.month, true)}`, el("div", { className: "pad" }, el("p", { className: "mid", textContent: usd(s.total) }), el("p", { className: "small muted", textContent: `${s.running ? "So far this month. " : ""}Paying a card isn't counted again.` })),
+    el("ul", { className: "cats" }, s.categories.map((c) => { const bar = el("span", { className: "bar" }); bar.style.width = `${c.spent / top * 100}%`; return el("li", {}, el("a", { href: `#transactions?${new URLSearchParams({ category: c.category, month: s.month, only: "spending" })}`, textContent: c.category }), el("span", {}, bar), el("span", { className: "n", textContent: usd(c.spent) })); })),
+    el("p", { className: "pad side" }, el("a", { className: "out", href: `#spending?month=${s.month}`, textContent: s.more ? `${s.more} more and budgets` : "Budgets and details" }), unsorted > 0 && el("a", { className: "small", href: "#transactions?category=Uncategorized", textContent: `${plural(unsorted, "transaction")} to sort` })));
+}
+const progress = (part, label) => { const bar = el("span", { className: "bar" }); bar.style.width = `${Math.max(0, Math.min(1, part)) * 100}%`; bar.hidden = part <= 0; return el("span", { className: "meter thin", attrs: { role: "img", "aria-label": label } }, el("span", { className: "track full" }), bar); };
+const iraBlock = (years) => block("IRA deposits", years.map((y) => el("div", { className: "goal" }, el("div", { className: "goalhead" }, el("b", { textContent: y.year }), el("span", { className: "n", textContent: y.limit ? `${usd(Math.max(0, y.limit - y.amount))} left` : usd(y.amount) })),
+  y.limit && progress(y.amount / y.limit, `${Math.floor(y.amount / y.limit * 100)}% of the limit`), y.limit && el("div", { className: "goalhead" }, el("small", { className: "muted", textContent: `${usd(y.amount)} deposited` }), el("small", { className: "muted", textContent: `${usd(y.limit)} limit under 50` })))),
+  el("p", { className: "small muted pad", textContent: "Counted by the day you deposited. Fidelity's own page shows which tax year each one is for." }));
+const goalsShort = (list) => block("Goals", list.map((g) => { const part = g.saved == null ? 0 : g.saved / g.target; return el("div", { className: "goal" }, el("div", { className: "goalhead" }, el("b", { textContent: g.name }), el("span", { className: "n", textContent: `${usd(g.saved, true)} of ${usd(g.target, true)}` })), progress(part, `${Math.floor(part * 100)}% saved`)); }), el("p", { className: "pad" }, el("a", { className: "out", href: "#goals", textContent: "Edit goals" })));
+
+function flowBlock(accounts, d) {
+  const usable = accounts.filter((a) => !a.hidden && a.currency === "USD" && a.balance != null), of = (k) => usable.filter((a) => a.kind === k), sum = (l) => l.reduce((n, a) => n + a.balance, 0);
+  const cash = of("bank"), cards = of("credit"), invest = of("investment"), now = d.flow.at(-1)?.in ? d.flow.at(-1) : d.flow.at(-2) || d.flow.at(-1), fresh = now === d.flow.at(-1);
+  if (!cash.length || !(cards.length || invest.length)) return null;
+  const many = (list, one) => list.length === 1 ? list[0].name : one, to = (a) => `#account?id=${a.id}`;
+  const lines = (list, amount) => list.length > 1 && el("ul", {}, list.map((a) => el("li", {}, el("a", { href: to(a), textContent: a.name }), el("span", { className: "n", textContent: amount(a) }))));
+  const owe = (n) => n < 0 ? `${usd(-n)} owed` : usd(n), node = (name, amount, note, list, show_) => el("div", { className: "node" }, el("div", {}, el("b", {}, list.length === 1 ? el("a", { href: to(list[0]), textContent: name }) : name), el("span", { className: "n", textContent: amount })), note && el("p", { className: "small muted", textContent: note }), lines(list, show_));
+  const wires = svg("svg", { "aria-hidden": "true" }), into = el("div", { className: "node" }, el("div", {}, el("b", { textContent: "Money in" }), now && el("span", { className: "n", textContent: usd(now.in) })), el("p", { className: "small muted", textContent: now ? `${month(now.month, true)}${fresh ? " so far" : ""}` : "Paychecks and deposits" }));
+  const hub = el("div", { className: "node hub" }, el("h2", {}, cash.length === 1 ? el("a", { href: to(cash[0]), textContent: cash[0].name }) : "Cash"), el("p", { className: "mid", textContent: usd(sum(cash)) }), lines(cash, (a) => usd(a.balance)));
+  const outs = [cards.length && node(many(cards, "Credit cards"), owe(sum(cards)), "Purchases, paid off from your cash.", cards, (a) => owe(a.balance)), invest.length && node(many(invest, "Savings and investments"), usd(sum(invest)), "", invest, (a) => usd(a.balance))].filter(Boolean);
+  const box = el("section", { className: "flow", attrs: { "aria-label": "How your money moves" } }, wires, into, hub, el("div", { className: "outs" }, outs));
+  new ResizeObserver(() => {
+    const o = box.getBoundingClientRect(), at = (n) => { const r = n.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, y: r.top - o.top + r.height / 2 }; }, h = at(hub), i = at(into);
+    const line = (x1, y1, x2, y2) => { const m = (x1 + x2) / 2; return [svg("path", { d: `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}` }), svg("path", { d: `M${x2 - 6} ${y2 - 5}L${x2} ${y2}L${x2 - 6} ${y2 + 5}` })]; };
+    wires.replaceChildren(...line(i.r + 5, i.y, h.l - 5, h.y), ...outs.flatMap((n, k) => line(h.r + 5, h.y + (k - (outs.length - 1) / 2) * 36, at(n).l - 5, at(n).y)));
+  }).observe(box);
+  return box;
+}
+
+function sidebar(d, current) {
+  const list = d.accounts.filter((a) => !a.hidden), usable = list.filter((a) => a.currency === "USD" && a.balance != null), old = $("#side details");
+  const row = (a) => el("a", { className: "acct", href: `#account?id=${a.id}`, attrs: { "aria-current": String(a.id) === current ? "page" : null } }, el("span", { textContent: a.name }), el("span", { className: "n", textContent: a.balance == null ? "No balance" : ["credit", "loan"].includes(a.kind) && a.balance < 0 ? `${usd(-a.balance)} owed` : other(a.balance, a.currency) }),
+    el("small", { textContent: a.mask }), a.change && a.change.amount !== 0 && el("small", { className: `n ${a.change.amount < 0 ? "bad" : "good"}`, title: `Since ${day(a.change.since, true)}`, textContent: `${signed(a.change.amount)} (${(a.change.part * 100).toFixed(2)}%)` }));
+  const groups = [["Everyday", ["bank", "credit"]], ["Savings and investments", ["investment"]], ["Property and loans", ["property", "loan"]]].map(([name, kinds]) => [name, kinds.flatMap((k) => list.filter((a) => a.kind === k))]).filter(([, l]) => l.length);
+  $("#side").replaceChildren(el("details", { open: wide.matches || (old?.open ?? false) }, el("summary", {}, "Accounts", usable.length > 0 && el("span", { className: "n", textContent: usd(usable.reduce((n, a) => n + a.balance, 0)) })),
+    el("a", { className: "acct all", href: "#overview", attrs: { "aria-current": current === "all" ? "page" : null } }, el("span", { textContent: "All accounts" }), el("span", { className: "n", textContent: usable.length ? usd(usable.reduce((n, a) => n + a.balance, 0)) : "–" })),
+    groups.map(([name, l]) => [el("h3", { textContent: name }), l.map(row)])));
+}
+const wide = matchMedia("(min-width:1000px)");
+wide.onchange = () => { const d = $("#side details"); if (d) d.open = wide.matches; };
+const title = (text) => { $("#title").textContent = text; document.title = `${text} · Money`; };
+const titles = { overview: "All accounts", transactions: "Transactions", spending: "Spending", investments: "Investments", goals: "Goals", accounts: "Manage accounts", account: "Account" };
+
 function safeBlock(s) {
   const line = (name, amount, note) => el("li", { className: "row" }, el("span", {}, name, note && el("small", { textContent: note })), el("span", { className: "n", textContent: usd(amount) }));
   return block("Safe to spend", el("div", { className: "pad" }, el("p", { className: `mid${s.amount < 0 ? " bad" : ""}`, textContent: usd(s.amount) }),
@@ -290,7 +362,7 @@ function safeBlock(s) {
       s.unknown.length > 0 && ` Left out because the amount isn't known: ${s.unknown.join(", ")}.`, s.over.length > 0 && ` Your goals set aside more than ${s.over.join(" and ")} holds.`));
 }
 
-function goalsBlock(list, places) {
+function goalsBlock(list, places, fresh) {
   const form = (g, done) => {
     const money = (c) => c ? (c / 100).toString() : "", f = {
       name: el("input", { required: true, maxLength: 60, value: g?.name || "", placeholder: "Emergency fund" }), target: el("input", { required: true, inputMode: "decimal", value: money(g?.target), placeholder: "5000" }),
@@ -327,6 +399,7 @@ function goalsBlock(list, places) {
         }, "plain"), button("Edit", () => open(form(g, () => slot.replaceChildren())), "plain"))), slot);
   };
   const slot = el("div"), add = button("Add a goal", () => { slot.replaceChildren(form(null, () => slot.replaceChildren())); slot.querySelector("input").focus(); });
+  if (fresh) slot.append(form(null, () => slot.replaceChildren()));
   return el("section", { className: "block" }, el("header", {}, el("h2", { textContent: "Savings goals" }), add), slot, list.length ? list.map(line) : el("p", { className: "empty", textContent: "None yet. Add one to see your progress and when you'd get there." }));
 }
 
@@ -404,14 +477,15 @@ function status(s) {
 }
 async function show(quiet) {
   const mine = ++turn, [name, q = ""] = location.hash.slice(1).split("?"), key = pages[name] ? name : "overview", y = scrollY;
-  document.querySelectorAll(".nav nav a").forEach((a) => a.hash === `#${key}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  document.querySelectorAll("#tabs a").forEach((a) => a.hash === `#${key}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   hideTip();
   try {
-    const [nodes, acc] = await Promise.all([pages[key](q), call("GET", "/api/accounts")]);
+    const listed = call("GET", "/api/accounts"), [nodes, acc] = await Promise.all([pages[key](q, listed), listed]);
     if (mine !== turn) return;
+    if (key !== "account") title(titles[key]);
+    sidebar(acc, key === "account" ? new URLSearchParams(q).get("id") : key === "overview" ? "all" : null);
     page.replaceChildren(...[status(acc.sync), ...nodes].flat().filter(Boolean));
-    document.title = `${key[0].toUpperCase()}${key.slice(1)} · Money`;
-    if (quiet) scrollTo({ top: y, behavior: "instant" }); else { scrollTo({ top: 0, behavior: "instant" }); page.focus({ preventScroll: true }); }
+    if (quiet) scrollTo({ top: y, behavior: "instant" }); else { scrollTo({ top: 0, behavior: "instant" }); page.focus({ preventScroll: true }); document.getElementById(new URLSearchParams(q).get("go") || "")?.scrollIntoView(); if (!wide.matches) { const s = $("#side details"); if (s) s.open = false; } }
     clearTimeout(pollTimer);
     if (acc.sync.busy) pollTimer = setTimeout(watch, 3000);
   } catch (e) { if (mine === turn && who?.signed_in) page.replaceChildren(el("div", { className: "notice wrong" }, el("p", { textContent: e.message }), el("p", {}, button("Try again", () => show())))); }
@@ -435,11 +509,13 @@ function gate() {
 }
 async function start() {
   try { who = await fetch("/api/who").then((r) => r.json()); } catch { page.replaceChildren(el("div", { className: "notice wrong" }, el("p", { textContent: "Can't reach the app. Check that its container is running." }))); return; }
-  $("#nav").hidden = $("#sub").hidden = !who.signed_in;
+  for (const id of ["#nav", "#sub", "#side", "#tabs", "#title"]) $(id).hidden = !who.signed_in;
+  $("#frame").classList.toggle("alone", !who.signed_in);
   $("#out").hidden = who.demo;
   who.signed_in ? await show() : gate();
 }
 $("#out").onclick = attempt(async () => { await call("POST", "/api/logout"); page.replaceChildren(); await start(); });
 $("#sync").onclick = attempt(async () => { await call("POST", "/api/sync"); toast("Checking SnapTrade. It refreshes your accounts about once a day."); setTimeout(() => show(true), 800); });
+$("#search").onsubmit = (e) => { e.preventDefault(); const q = e.target.elements[0].value.trim(); e.target.reset(); location.hash = `#transactions${q ? `?${new URLSearchParams({ q })}` : ""}`; };
 addEventListener("hashchange", () => who?.signed_in && show());
 start();

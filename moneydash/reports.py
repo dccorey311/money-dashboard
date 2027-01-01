@@ -72,9 +72,9 @@ def _counted(store: Store) -> list[tuple[dict, History]]:
     return [(a, h) for a, h in histories(store) if not a["hidden"] and a["currency"] == "USD"]
 
 
-def net_worth(store: Store, today: date, days: int | None, group: str = "all") -> dict:
+def net_worth(store: Store, today: date, days: int | None, group: str = "all", only: int | None = None) -> dict:
     kinds = {"all": tuple(GROUPS), "spending": SPENDING_KINDS, "investments": ("investment",)}.get(group, tuple(GROUPS))
-    known = [(a, h) for a, h in _counted(store) if a["kind"] in kinds and h.first]
+    known = [(a, h) for a, h in _counted(store) if (a["kind"] in kinds if only is None else a["id"] == only) and h.first]
     if not known:
         return {"points": [], "joined": [], "change": None, "since": None}
     first = date.fromisoformat(min(h.first for _, h in known))
@@ -90,6 +90,24 @@ def net_worth(store: Store, today: date, days: int | None, group: str = "all") -
     both = [(h.on(before), h.on(now)) for _, h in known if h.on(before) is not None]
     return {"points": points, "joined": sorted(joined, key=lambda j: j["day"]), "since": before,
             "change": sum(b - a for a, b in both) if start < today else None}
+
+
+def recent(store: Store, limit: int, only: int | None = None) -> list[dict]:
+    """The latest day-to-day transactions, or one account's. Sweeps in and out of Fidelity's core fund are noise, so they're left out."""
+    which, args = ("a.id=?", [only]) if only is not None else ("a.hidden=0 AND a.kind IN ('bank','credit')", [])
+    return store.all("SELECT t.id, t.day, t.description, t.amount, t.category, t.symbol, a.name account, a.currency FROM transactions t "
+                     f"JOIN accounts a ON a.id=t.account_id WHERE {which} AND instr(lower(t.description), 'core account')=0 "
+                     "ORDER BY t.day DESC, t.id DESC LIMIT ?", *args, limit)
+
+
+def spent(store: Store, today: date, most: int = 6) -> dict | None:
+    """This month's biggest categories, or last month's while this one has none."""
+    for back in (0, 1):
+        s = spending(store, month_start(today, back).isoformat()[:7], today)
+        rows = [{"category": c["category"], "spent": c["spent"]} for c in s["categories"] if c["spent"] > 0]
+        if rows:
+            return {"month": s["month"], "running": s["running"], "total": s["total"], "more": max(0, len(rows) - most), "categories": rows[:most]}
+    return None
 
 
 def _rows(store: Store, start: str, end: str) -> list[dict]:
@@ -173,7 +191,7 @@ def recurring(store: Store, today: date, income: bool = False) -> list[dict]:
         if wanted and (income or who not in ignored):
             groups[(r["account_id"], who)].append(r)
     out = []
-    for (_, who), rows in groups.items():
+    for who, rows in _moved(groups):
         rows.sort(key=lambda r: r["day"])
         rows = rows[-13:]
         days = [date.fromisoformat(r["day"]) for r in rows]
@@ -209,6 +227,20 @@ def recurring(store: Store, today: date, income: bool = False) -> list[dict]:
                     "monthly": amounts[-1] if label == "month" else round(amounts[-1] * 365.25 / 12 / length),
                     "yearly": round(amounts[-1] * {"month": 12, "half month": 24, "3 months": 4, "year": 1}.get(label, 365.25 / length))})
     return sorted(out, key=lambda r: r["next"])
+
+
+def _moved(groups: dict[tuple[int, str], list[dict]]) -> list[tuple[str, list[dict]]]:
+    """Joins a payee's payments when they stop in one account and carry on in another, as when a bill moves to a new card."""
+    by = defaultdict(list)
+    for (_, who), rows in groups.items():
+        by[who].append(sorted(rows, key=lambda r: r["day"]))
+    out = []
+    for who, runs in by.items():
+        runs.sort(key=lambda rows: rows[0]["day"])
+        if all(a[-1]["day"] < b[0]["day"] for a, b in zip(runs, runs[1:])):
+            runs = [[r for rows in runs for r in rows]]
+        out += [(who, rows) for rows in runs]  # two at once are two separate bills
+    return out
 
 
 def _next(last: date, label: str, length: float, before: date | None = None, usual: int | None = None) -> date:

@@ -18,7 +18,7 @@ from .store import KINDS, MoneyError, Store, cents
 
 log = logging.getLogger("moneydash")
 OPEN = {"home", "health", "static", "who", "login", "setup"}
-RANGES = {"3m": 91, "1y": 365, "5y": 1826, "all": None}
+RANGES = {"1m": 31, "3m": 91, "1y": 365, "5y": 1826, "all": None}
 
 
 def create_app(db_path: Path | str, background: bool = True, demo: bool = False, make_api=None, today=date.today) -> Flask:
@@ -134,8 +134,22 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
     def overview():
         return jsonify({**reports.overview(db(), today(), RANGES.get(request.args.get("range"), 365), request.args.get("group", "all")),
                         "safe": insights.safe_to_spend(db(), today()), "goals": insights.goals(db(), today()),
-                        "places": db().all("SELECT id, name FROM accounts WHERE hidden=0 AND currency='USD' AND kind IN ('bank','investment') ORDER BY name"),
+                        "recent": reports.recent(db(), 6), "spent": reports.spent(db(), today()), "ira": insights.ira(db(), today()),
                         "sync": state()})
+
+    @app.get("/api/goals")
+    def list_goals():
+        return jsonify(goals=insights.goals(db(), today()),
+                       places=db().all("SELECT id, name FROM accounts WHERE hidden=0 AND currency='USD' AND kind IN ('bank','investment') ORDER BY name"))
+
+    @app.get("/api/accounts/<int:aid>")
+    def one_account(aid: int):
+        db().account(aid)
+        info = next(a for a in reports.accounts(db(), today()) if a["id"] == aid)
+        return jsonify(account={**info, "change": insights.changes(db(), today()).get(aid)}, recent=reports.recent(db(), 15, aid),
+                       history=reports.net_worth(db(), today(), RANGES.get(request.args.get("range"), 365), only=aid),
+                       holdings=db().all("SELECT symbol, name, units, value, cost, currency FROM holdings WHERE account_id=? AND is_cash=0 "
+                                         "ORDER BY value IS NULL, value DESC", aid))
 
     @app.get("/api/spending")
     def spending():
@@ -314,7 +328,8 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
 
     @app.get("/api/accounts")
     def accounts():
-        return jsonify(accounts=reports.accounts(db(), today()), kinds=KINDS, sync=state())
+        moved = insights.changes(db(), today())
+        return jsonify(accounts=[{**a, "change": moved.get(a["id"])} for a in reports.accounts(db(), today())], kinds=KINDS, sync=state())
 
     def amount_for(kind: str, value) -> int:
         amount = cents(value)
@@ -415,7 +430,7 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
         if demo:
             raise MoneyError("The demo isn't connected to anything.")
         if not configured():
-            raise MoneyError("Add your SnapTrade key first. The steps are on the Accounts page.")
+            raise MoneyError("Add your SnapTrade key first. The steps are on the Manage accounts page.")
         syncer.wake.set()
         return "", 202
 

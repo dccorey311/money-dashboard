@@ -398,6 +398,18 @@ def test_debit_account_sorting(text, type_, amount, want):
     assert automatic(text, amount, "bank", type_) == want
 
 
+@pytest.mark.parametrize("text", ["DIRECT DEBIT CARDMEMBER SERV WEB PYMT", "DIRECT DEBIT ELAN FINCL SVS", "DIRECT DEBIT FIDELITY REWARDS VISA"])
+def test_card_autopay_is_not_spending(store, text):
+    cma, card = account(store), account(store, "credit", name="Visa")
+    add(store, card, ("2026-12-03", "VONS 1", -5297))
+    add(store, cma, ("2026-12-20", text, -5297))  # the card's own side of the payment hasn't been imported
+    assert reports.spending(store, "2026-12", TODAY)["total"] == 5297
+
+
+def test_cash_back_is_income():
+    assert automatic("DIRECT DEPOSIT ELAN CARDSVCS REDEMPTION", 2500, "bank") == "Income"
+
+
 def test_cash_management_becomes_a_debit_account(store):
     snaptrade.sync(store, FakeSnapTrade(TODAY), TODAY)
     kinds = {r["name"]: r["kind"] for r in store.all("SELECT name, kind FROM accounts")}

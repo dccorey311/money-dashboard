@@ -11,7 +11,7 @@ INCOME = ("Income", "Interest & dividends")
 # First match wins, so narrower words come before broader ones. Edges are word edges unless a * says otherwise.
 WORDS: list[tuple[str, str]] = [
     (TRANSFER, "transfer|xfer|online pmt|autopay payment|payment thank you|payment - thank|credit card pmt|credit card payment|"
-               "card payment|core account|you bought|you sold|epay|fid bkg svc|fidelity moneyline|moneyline|brokerage|acctverify"),
+               "card payment|transferred to|transferred from|core account|you bought|you sold|epay|fid bkg svc|fidelity moneyline|moneyline|brokerage|acctverify"),
     ("Interest & dividends", "interest paid|interest payment|interest credit|dividend*|apy earned|interest earned"),
     ("Income", "payroll|direct dep*|dir dep|salary|ssa treas|tax ref|tax refund|irs treas|franchise tax bd|edd "),
     ("Fees", "fee|overdraft|nsf|finance charge|interest charge*|service charge"),
@@ -56,6 +56,8 @@ def _pattern(words: str) -> re.Pattern:
 
 
 RULES = [(c, _pattern(w)) for c, w in WORDS]
+# How the Fidelity Visa appears in the account that pays it. Elan issues the card, so most wordings don't say Fidelity.
+CARD = _pattern("cardmember serv*|elan fin*|elan cardsvc*|fidelity rewards*|fidelity visa|fidelity credit card")
 BROKER = {"DIVIDEND": INCOME[1], "SUBSTITUTE_DIVIDEND": INCOME[1], "INTEREST": INCOME[1], "CAPITAL_GAINS_LONG": INCOME[1],
           "CAPITAL_GAINS_SHORT": INCOME[1], "FEE": "Fees", "TAX": "Taxes"}
 TRADES = {"BUY", "SELL", "BUY_TO_OPEN", "BUY_TO_CLOSE", "SELL_TO_OPEN", "SELL_TO_CLOSE", "REI", "STOCK_DIVIDEND", "SPLIT", "ADJUSTMENT",
@@ -83,6 +85,8 @@ def automatic(description: str, amount: int, kind: str = "bank", type_: str = ""
     if type_ in TRADES or kind == "investment":  # money moved in or out of an investment account is not spending
         return TRANSFER
     text = description.lower()
+    if kind == "bank" and CARD.search(text):
+        return TRANSFER if amount < 0 else INCOME[0]  # paying the card, whose purchases are already counted, or cash back from it
     for category, pattern in RULES:
         if pattern.search(text):
             if category == "Income" and amount < 0:
