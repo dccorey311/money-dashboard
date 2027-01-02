@@ -6,9 +6,9 @@ from io import BytesIO
 
 import pytest
 
-from moneydash import research
+from moneydash import journal, research
 from moneydash.demo import build, fake_desk
-from moneydash.store import MoneyError
+from moneydash.store import MoneyError, Store
 from moneydash.web import create_app
 
 TODAY = date(2026, 12, 29)
@@ -147,7 +147,8 @@ def test_only_stocks_you_hold_can_be_looked_up(make):
     c = make(research.Desk("http://bot", web))
     for path in ("news?ticker=TSLA", "brief/TSLA", "brief/VTI"):
         assert c.get(f"/api/research/{path}").status_code == 404
-    assert c.post("/api/research/brief/TSLA", json={}).status_code == 404 and not web.asked
+    assert c.post("/api/research/brief/TSLA", json={}).status_code == 404
+    assert {(r.method, r.full_url) for r in web.asked} == {("GET", "http://bot/api/watchlist")}
 
 
 def test_page_still_works_without_the_value_bot(make):
@@ -163,6 +164,59 @@ def test_research_needs_a_sign_in(tmp_path):
     for path in ("research", "research/news", "research/brief/KO"):
         assert c.get(f"/api/{path}").status_code == 401
     assert c.post("/api/research/check", json={"tickers": ["KO"]}).status_code == 401 and not web.asked
+
+
+def test_watchlist_add_look_up_and_remove(make):
+    c = make(fake_desk())
+    assert c.get("/api/research").json["watching"] == []
+    assert c.post("/api/research/watch", json={"ticker": " brk.b "}).status_code == 200
+    [w] = c.get("/api/research").json["watching"]
+    assert w["ticker"] == "BRK-B" and w["symbol"] == "BRK.B" and w["bot"]["growth"]["tests"]["Sales growth"]["points"] == 1
+    assert c.get("/api/research/news?ticker=BRK-B").status_code == 200
+    assert c.delete("/api/research/watch/BRK-B").status_code == 200
+    assert c.get("/api/research").json["watching"] == [] and c.get("/api/research/news?ticker=BRK-B").status_code == 404
+
+
+def test_a_bad_ticker_is_never_sent_to_the_value_bot(make):
+    web = Web({"items": []})
+    c = make(research.Desk("http://bot", web))
+    assert c.post("/api/research/watch", json={"ticker": "../recheck"}).status_code == 400
+    assert c.delete("/api/research/watch/a%3Fb").status_code == 400 and not web.asked
+
+
+def test_journal_keeps_the_price_and_compares_it(make):
+    c = make(fake_desk())
+    entry = {"ticker": "AAPL", "call": "skipped", "why": "Too expensive", "change": "Under $200"}
+    assert c.post("/api/research/journal", json=entry).status_code == 200
+    [j] = c.get("/api/research").json["journal"]
+    assert (j["call"], j["why"], j["price"], j["day"], j["move"]) == ("Skipped", "Too expensive", 262.3, TODAY.isoformat(), 0)
+    for bad in ({**entry, "call": "sell"}, {**entry, "why": " "}, {**entry, "change": "x" * 1001}):
+        assert c.post("/api/research/journal", json=bad).status_code == 400
+    assert c.post("/api/research/journal", json={**entry, "ticker": "TSLA"}).status_code == 404
+    assert c.delete(f"/api/research/journal/{j['id']}").status_code == 200 and c.get("/api/research").json["journal"] == []
+
+
+def test_journal_compares_with_the_market_over_the_same_days(tmp_path):
+    store = Store(tmp_path / "j.sqlite3")
+    journal.add(store, "KO", "bought", "why", "change", 50.0, date(2026, 12, 20))  # a Sunday
+    with store.db as db:
+        db.executemany("INSERT INTO closes VALUES(?,?)", [("2026-12-18", 100.0), ("2026-12-28", 110.0)])
+    [e] = journal.entries(store, {"KO": 60.0})
+    assert e["move"] == pytest.approx(0.2) and e["market"] == pytest.approx(0.1)
+    [e] = journal.entries(store, {})
+    assert e["move"] is None and e["now"] is None
+
+
+def test_journal_needs_a_price_to_track(make):
+    c = make(fake_desk())
+    entry = {"ticker": "CELH", "call": "would_buy", "why": "Growing", "change": "Stops growing"}
+    r = c.post("/api/research/journal", json=entry)
+    assert r.status_code == 400 and "no price" in r.json["error"] and c.get("/api/research").json["journal"] == []
+
+
+def test_value_bot_trouble_is_explained_for_a_watched_stock(make):
+    r = make(research.Desk("http://bot", Web(OSError()))).get("/api/research/brief/TSLA")
+    assert r.status_code == 400 and "Can't reach" in r.json["error"]
 
 
 def test_balances_are_not_sent_to_the_value_bot(make):

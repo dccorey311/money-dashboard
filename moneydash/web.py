@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flask import Flask, Response, abort, g, jsonify, request, session
 
-from . import auth, importer, insights, reports, research
+from . import auth, importer, insights, journal, reports, research
 from .categories import CATEGORIES, NONE, TRANSFER, payee, sort_all
 from .snaptrade import Syncer, configured
 from .store import KINDS, MoneyError, Store, cents
@@ -176,26 +176,77 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
     def companies() -> tuple[list[dict], list[dict]]:
         return research.split(reports.investments(db(), today())["holdings"])
 
-    def held(t: str) -> dict:
-        """Only stocks you hold can be looked up, so nothing else can be sent out through here."""
-        return next((s for s in companies()[0] if s["ticker"] == t), None) or abort(404)
+    def watched() -> tuple[dict[str, dict], str | None]:
+        """The value bot's watchlist, and what went wrong if it couldn't be read."""
+        if desk.url:
+            try:
+                return desk.checked(), None
+            except MoneyError as e:
+                return {}, str(e)
+        return {}, None
+
+    def unheld(known: dict[str, dict], stocks: list[dict]) -> list[dict]:
+        mine = {s["ticker"] for s in stocks}
+        return [{"ticker": t, "symbol": t.replace("-", "."), "name": (k["result"] or {}).get("name") or t.replace("-", "."), "bot": k}
+                for t, k in known.items() if t not in mine and research.ticker(t) == t]
+
+    def looked_up(t: str) -> dict:
+        """Only stocks you hold or watch can be looked up, so nothing else can be sent out through here."""
+        stocks = companies()[0]
+        found = next((s for s in stocks if s["ticker"] == t), None)
+        if not found:
+            known, problem = watched()
+            if problem:
+                raise MoneyError(problem)
+            found = next((s for s in unheld(known, stocks) if s["ticker"] == t), None)
+        return found or abort(404)
+
+    def symbol(text) -> str:
+        t = research.ticker(str(text or ""))
+        if not t:
+            raise MoneyError("Enter a stock ticker, such as AAPL or BRK.B.")
+        return t
+
+    def price(bot: dict | None) -> float | None:
+        return ((bot or {}).get("result") or {}).get("price")
 
     @app.get("/api/research")
     def research_page():
         stocks, others = companies()
-        problem, known = None, {}
-        if desk.url:
-            try:
-                known = desk.checked()
-            except MoneyError as e:
-                problem = str(e)
-        return jsonify(stocks=[{**s, "bot": known.get(s["ticker"])} for s in stocks], others=others, connected=bool(desk.url), problem=problem,
-                       bot_url=desk.url or None)
+        known, problem = watched()
+        return jsonify(stocks=[{**s, "bot": known.get(s["ticker"])} for s in stocks], others=others, watching=unheld(known, stocks),
+                       journal=journal.entries(db(), {t: price(k) for t, k in known.items()}),
+                       connected=bool(desk.url), problem=problem, bot_url=desk.url or None)
 
     @app.get("/api/research/news")
     def research_news():
         one = request.args.get("ticker")
-        return jsonify(desk.headlines([held(one)] if one else companies()[0]))
+        if one:
+            return jsonify(desk.headlines([looked_up(one)]))
+        stocks = companies()[0]
+        return jsonify(desk.headlines(stocks + unheld(watched()[0], stocks)))
+
+    @app.post("/api/research/watch")
+    def watch():
+        desk.bot("POST", "/api/watchlist", {"ticker": symbol(body().get("ticker"))})
+        return jsonify(ok=True)
+
+    @app.delete("/api/research/watch/<t>")
+    def unwatch(t: str):
+        desk.bot("DELETE", f"/api/watchlist/{symbol(t)}")
+        return jsonify(ok=True)
+
+    @app.post("/api/research/journal")
+    def write_journal():
+        b = body()
+        t = looked_up(symbol(b.get("ticker")))["ticker"]
+        journal.add(db(), t, b.get("call"), b.get("why"), b.get("change"), price(watched()[0].get(t)), today())
+        return jsonify(ok=True)
+
+    @app.delete("/api/research/journal/<int:entry>")
+    def erase_journal(entry: int):
+        journal.remove(db(), entry)
+        return jsonify(ok=True)
 
     @app.post("/api/research/check")
     def research_check():
@@ -212,7 +263,7 @@ def create_app(db_path: Path | str, background: bool = True, demo: bool = False,
 
     @app.route("/api/research/brief/<t>", methods=["GET", "POST"])
     def research_brief(t: str):
-        held(t)
+        looked_up(t)
         if request.method == "POST":
             desk.bot("POST", f"/api/brief/{t}", {})
         b = desk.bot("GET", f"/api/brief/{t}")

@@ -160,3 +160,9 @@ select.slim{min-height:30px;padding:2px 6px;font-size:13px;color:var(--dim);bord
   #side details{padding-bottom:14px}#side summary .n{display:inline}#side summary{cursor:pointer}}
 @media(max-width:700px){:root{--pad:16px}.inner{padding-left:14px;padding-right:14px}.three,.three>div:last-child{grid-template-columns:minmax(0,1fr)}.tabs{gap:20px}.acts{gap:8px}.pill{padding:5px 13px}#status{margin:0;flex-basis:100%}h1{font-size:26px}.top .inner{gap:10px}}
 .back{margin:0 0 12px}
+.q{display:grid;grid-template-columns:84px minmax(0,1fr);gap:4px 14px;padding:11px var(--pad);border-top:1px solid var(--line)}
+.rows .q:first-child{border-top:0}.q p{margin:0}.q details{padding:0}
+textarea{font:inherit;min-height:64px;padding:8px 10px;border:1px solid var(--edge);border-radius:9px;background:var(--deep);color:var(--text);resize:vertical}
+.filters.pad{margin:0}
+@media(max-width:700px){.q{grid-template-columns:minmax(0,1fr)}textarea{font-size:16px}}
+td button{white-space:nowrap}

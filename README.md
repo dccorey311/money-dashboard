@@ -39,17 +39,21 @@ Forgot the password? In Portainer, open the container's console and run `python 
 
 ## Research page (optional)
 
-It lists the single stocks you hold, with three things beside them:
+It helps you look into a stock before you buy it. It needs the [value bot](https://github.com/dccorey311/value-bot): set
+`VALUEBOT_URL` to its address, like `http://192.168.1.10:8090`.
 
-- **Estimates** from the [value bot](https://github.com/dccorey311/value-bot). Set `VALUEBOT_URL` to its address, like
-  `http://192.168.1.10:8090`. Choosing **Check** adds the ticker to the value bot's watchlist.
+- **Watchlist**: add any ticker the SEC knows. This is the value bot's watchlist, shown here.
+- **Before you buy**: open a stock for its price, estimated worth and growth figures, then plain questions about them. Each is
+  graded Good sign, Okay or Caution by the value bot's own rules, which haven't been tested against past results.
+- **Decision journal**: write down why you would or wouldn't buy. The price that day is saved, and later compared with the
+  S&P 500. The journal stays in this app's database. A stock split throws its figures off.
 - **Headlines** from Seeking Alpha's public feeds, each linking back to Seeking Alpha. They're for your personal use only, so don't
   publish them. They're refreshed at most once an hour, never saved, and never given to Claude.
 - **Briefs** written by Claude from a company's last two annual reports. Set `ANTHROPIC_API_KEY` in the value bot's stack, not here.
   The value bot holds the monthly spending cap.
 
-Only tickers are sent out, never balances. Seeking Alpha can see which tickers are asked for, and the value bot has no password, so
-anyone on your network can see its watchlist. None of this is advice to buy or sell.
+Only tickers are sent out, never balances or journal notes. Seeking Alpha can see which tickers are asked for, and the value bot
+has no password, so anyone on your network can see its watchlist. None of this is advice to buy or sell.
 
 ## Keeping it safe
 

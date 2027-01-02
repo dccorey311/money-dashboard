@@ -1,4 +1,4 @@
-"""The Research page: what your value bot says about the stocks you hold, and Seeking Alpha headlines.
+"""The Research page: what your value bot says about the stocks you hold or watch, and Seeking Alpha headlines.
 
 Only ticker symbols leave this app: to your own value bot when you ask it to check a stock, and to Seeking Alpha
 for its public feeds. Balances never do. Headlines are kept in memory for an hour, always link back to Seeking Alpha,
@@ -32,6 +32,7 @@ PATIENCE = 15     # seconds one page view may spend fetching feeds; the next vie
 MOST = 25         # stocks with headlines, largest first
 TICKER = re.compile(r"[A-Z][A-Z0-9]{0,5}(-[A-Z]{1,2})?")
 RESULT = ("name", "verdict", "reason", "price", "price_date", "low", "mid", "high", "quality", "quality_passed", "confidence")
+FIGURES = ("growth_1y", "margin", "cash_margin", "share_growth")
 NOT_COMPANIES = {"etf": "ETF", "mutualfund": "Mutual fund", "crypto": "Crypto", "option": "Option", "bond": "Bond", "future": "Future"}
 
 
@@ -109,9 +110,11 @@ class Desk:
         """What the value bot has for each company on its watchlist."""
         out = {}
         for i in self.bot("GET", "/api/watchlist").get("items") or []:
-            r = i.get("result")
+            r, g = i.get("result"), i.get("growth") or {}
             out[i["ticker"]] = {"checking": bool(i.get("checking")) and not r, "error": i.get("error"), "checked": i.get("checked"),
-                                "result": {k: r.get(k) for k in RESULT} if r else None}
+                                "result": {k: r.get(k) for k in RESULT} if r else None,
+                                "growth": {**{k: g.get(k) for k in FIGURES},
+                                           "tests": {n: {"points": p, "text": t} for n, p, t in g.get("tests") or []}} if g else None}
         return out
 
     # ---- Seeking Alpha

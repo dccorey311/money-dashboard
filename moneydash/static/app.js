@@ -248,19 +248,19 @@ const pages = {
     const one = new URLSearchParams(q).get("stock"), d = await call("GET", "/api/research");
     const trouble = d.problem && el("div", { className: "notice warn" }, el("p", { textContent: d.problem }));
     if (one) return [trouble, ...stockPage(d, one)];
-    if (!d.stocks.length && !d.others.length) return [el("section", { className: "block" }, el("p", { className: "empty" }, "This looks up the stocks you hold, so it needs your Fidelity holdings. ", el("a", { href: "#accounts", textContent: "Connect SnapTrade" })))];
-    const fresh = d.connected && !d.problem ? d.stocks.filter((s) => !s.bot) : [], waiting = d.stocks.some((s) => s.bot?.checking);
+    const fresh = d.connected && !d.problem ? d.stocks.filter((s) => !s.bot) : [], waiting = [...d.stocks, ...d.watching].some((s) => s.bot?.checking);
     const table = el("table", { className: "stack" }, el("thead", {}, el("tr", {}, ["Stock", "You hold", "Price", "Estimated worth", "What the value bot says"].map((t, i) => el("th", { textContent: t, className: i && i < 4 ? "n" : "" })))),
-      el("tbody", {}, d.stocks.map((s) => { const r = s.bot?.result; return el("tr", {}, el("td", { className: "wide" }, el("a", { href: `#research?stock=${s.ticker}` }, el("b", { textContent: s.symbol })), el("small", { textContent: s.name })),
+      el("tbody", {}, d.stocks.map((s) => { const r = s.bot?.result; return el("tr", {}, stockCell(s),
         el("td", { className: "n", data: { l: "You hold" }, textContent: usd(s.value) }), el("td", { className: "n", data: { l: "Price" }, textContent: dollars(r?.price) }), el("td", { className: "n", data: { l: "Worth" }, textContent: worth(r) }),
         el("td", { className: "wide" }, verdict(s, d), r && el("small", { textContent: r.reason }))); })));
     if (waiting) refreshSoon(table);
     return [trouble, !d.connected && connectBot(),
-      el("div", { className: "two" }, el("div", {}, d.stocks.length > 0 && el("section", { className: "block" }, el("header", {}, el("h2", { textContent: "Stocks you hold" }), fresh.length > 0 && checkButton(fresh, fresh.length > 1 ? `Check all ${fresh.length}` : `Check ${fresh[0].symbol}`)), el("div", { className: "scroll" }, table),
+      el("div", { className: "two" }, el("div", {}, d.connected && watchBlock(d), d.stocks.length > 0 && el("section", { className: "block" }, el("header", {}, el("h2", { textContent: "Stocks you hold" }), fresh.length > 0 && checkButton(fresh, fresh.length > 1 ? `Check all ${fresh.length}` : `Check ${fresh[0].symbol}`)), el("div", { className: "scroll" }, table),
         fresh.length > 0 && el("p", { className: "small muted pad", textContent: "Checking a stock adds its ticker to the value bot's watchlist. The value bot has no password, so anyone on your home network can see that list. Your balances aren't shared." }),
         el("p", { className: "small muted pad", textContent: "The estimates come from the value bot's own rules and public filings. They can be wrong, and they aren't advice to buy or sell." })),
+        journalBlock(d),
         d.others.length > 0 && block("Not looked up", el("p", { className: "small muted pad", textContent: "Funds, crypto and the like don't file company reports, so there's nothing for the value bot to check." }), el("ul", { className: "rows top" }, d.others.map((o) => el("li", { className: "row" }, el("span", {}, o.symbol || o.name, o.symbol && el("small", { textContent: o.name })), el("span", { className: "n muted", textContent: o.kind })))))),
-        d.stocks.length > 0 && el("div", {}, newsBlock()))];
+        (d.stocks.length > 0 || d.watching.length > 0) && el("div", {}, newsBlock()))];
   },
   async accounts(q, listed) {
     const [d, rules] = await Promise.all([listed, call("GET", "/api/rules")]), kinds = Object.entries(d.kinds);
@@ -451,7 +451,11 @@ const dollars = (x) => x == null ? "–" : usd(Math.round(x * 100));
 const worth = (r) => r?.low == null || r.high == null ? "–" : `${dollars(r.low)} to ${dollars(r.high)}`;
 const outside = (href, text) => el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: text });
 const verdict = (s, d) => s.bot?.result ? el("b", { textContent: s.bot.result.verdict }) : el("span", { className: "muted", textContent: s.bot?.checking ? "Checking now…" : s.bot?.error || (d.connected ? "Not checked yet" : "–") });
-function refreshSoon(node, wait = 6000) { setTimeout(() => { if (node.isConnected) show(true); }, wait); }
+// A refresh nobody asked for waits while something on the page is half filled in.
+const editing = () => [...page.querySelectorAll("input[type=text], textarea")].some((x) => x.value) || [...page.querySelectorAll("form.lines select")].some((x) => x.selectedIndex > 0);
+function refreshSoon(node, wait = 6000) {
+  setTimeout(() => { if (!node.isConnected) return; if (editing()) refreshSoon(node, wait); else show(true); }, wait);
+}
 const checkButton = (stocks, text) => button(text, attempt(async () => {
   const r = await call("POST", "/api/research/check", { tickers: stocks.map((s) => s.ticker) }), bad = Object.entries(r.failed);
   await show(true); toast(bad.length ? `${bad[0][0]}: ${bad[0][1]}${bad.length > 1 ? ` ${plural(bad.length - 1, "other stock")} had a problem too.` : ""}` : "The value bot is checking. The first results take a minute or so.");
@@ -490,18 +494,89 @@ function briefBlock(stock) {
   return block("Brief from the annual reports", body);
 }
 
+const stockCell = (s) => el("td", { className: "wide" }, el("a", { href: `#research?stock=${s.ticker}` }, el("b", { textContent: s.symbol })), el("small", { textContent: s.name }));
+
+function watchBlock(d) {
+  const input = el("input", { type: "text", maxLength: 8, placeholder: "Any ticker, like AAPL", required: true, attrs: { "aria-label": "Ticker" } });
+  const form = el("form", { className: "filters pad" }, input, el("button", { type: "submit", className: "main", textContent: "Add to watchlist" }));
+  form.onsubmit = attempt(async () => {
+    await call("POST", "/api/research/watch", { ticker: input.value });
+    input.value = "";
+    await show(true); toast("Added. The value bot takes a minute or so to check it.");
+  });
+  const remove = (s) => button("Remove", attempt(async () => { await call("DELETE", `/api/research/watch/${s.ticker}`); await show(true); }), "plain");
+  return block("Watchlist", form, d.watching.length ? el("div", { className: "scroll" }, el("table", { className: "stack" },
+    el("thead", {}, el("tr", {}, ["Stock", "Price", "Estimated worth", "What the value bot says", ""].map((t, i) => el("th", { textContent: t, className: i === 1 || i === 2 ? "n" : "" })))),
+    el("tbody", {}, d.watching.map((s) => { const r = s.bot.result; return el("tr", {}, stockCell(s), el("td", { className: "n", data: { l: "Price" }, textContent: dollars(r?.price) }), el("td", { className: "n", data: { l: "Worth" }, textContent: worth(r) }),
+      el("td", { className: "wide" }, verdict(s, d), r && el("small", { textContent: r.reason })), el("td", { className: "wide" }, remove(s))); }))))
+    : el("p", { className: "empty", textContent: "Research a stock before you buy it. Add its ticker above." }),
+    el("p", { className: "small muted pad", textContent: "This is the value bot's watchlist. It has no password, so anyone on your home network can see it. Seeking Alpha is asked for headlines about these tickers." }));
+}
+
+function journalBlock(d, ticker) {
+  const rows = d.journal.filter((j) => !ticker || j.ticker === ticker), change = (x) => x == null ? "–" : `${x > 0 ? "+" : ""}${pct(x)}`;
+  if (!rows.length) return ticker ? null : block("Decision journal", el("p", { className: "empty", textContent: "Open a stock to write down why you would or wouldn't buy it. Its price is tracked from that day." }));
+  return block("Decision journal", el("ul", { className: "rows" }, rows.map((j) => el("li", { className: "row" },
+    el("span", {}, el("b", { textContent: `${j.call} ${j.ticker.replace("-", ".")}` }), " ", el("span", { className: "muted", textContent: `${day(j.day, true)} at ${dollars(j.price)}` }),
+      el("small", { textContent: `Why: ${j.why}` }), el("small", { textContent: `Would change my mind: ${j.change_mind}` }),
+      button("Delete", attempt(async () => { if (confirm("Delete this journal entry? This can't be undone.")) { await call("DELETE", `/api/research/journal/${j.id}`); await show(true); } }), "plain tight")),
+    el("span", { className: "n" }, el("b", { className: j.move == null || j.move === 0 ? "" : j.move > 0 ? "good" : "bad", textContent: change(j.move) }), el("small", { textContent: `S&P 500 ${change(j.market)}` }))))),
+    el("p", { className: "small muted pad", textContent: "A few months of price moves says little. Reread your reasons and ask whether they still hold. Removing a stock from your watchlist pauses its price here until you add it again. A stock split would throw these figures off." }));
+}
+
+// Each question is graded by the value bot's own growth test: 2 points is a good sign, 1 is okay, 0 is a caution.
+const QUESTIONS = [
+  ["Sales growth", "Is it growing?", "How much more it sold than the year before. Growth investors want this climbing."],
+  ["Steady growth", "Has it kept growing?", "Average yearly sales growth over three years. One good year can be luck."],
+  ["Profit margin", "Does it make money?", "The share of each sale left as profit. A fast grower can lose money for a while, but that is riskier."],
+  ["Cash left over", "Is cash left over?", "Money left after running and growing the business. It pays for bad years without borrowing."],
+  ["Few new shares", "Is your slice shrinking?", "New shares split the company into more pieces, so each one you own is worth less of it."],
+];
+
+function beforeBlock(s) {
+  const r = s.bot?.result, g = s.bot?.growth, tile = (k, v) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }));
+  if (!r && !g) return null;
+  const grade = (points) => points == null ? ["Not known", "muted"] : [["Caution", "warm"], ["Okay", "muted"], ["Good sign", "good"]][points];
+  const ask = (points, question, answer, meaning) => { const [word, tone] = grade(points); return el("li", { className: "q" }, el("b", { className: `small ${tone}`, textContent: word }),
+    el("div", {}, el("p", {}, el("b", { textContent: question }), ` ${answer}`), el("details", {}, el("summary", { textContent: "What does this mean?" }), meaning))); };
+  const priced = r?.price != null && r.low != null && r.high != null;
+  return block("Before you buy",
+    el("dl", { className: "tiles pad" }, tile("Price", dollars(r?.price)), tile("Estimated worth", worth(r)), tile("Sales growth", pct(g?.growth_1y)), tile("Profit margin", pct(g?.margin)),
+      tile("Cash left over", pct(g?.cash_margin)), tile("Share count change", pct(g?.share_growth)), tile("Quality checks passed", r?.quality == null ? "–" : pct(r.quality)), tile("Confidence", r?.confidence || "–")),
+    el("ul", { className: "rows top" },
+      g && QUESTIONS.map(([name, question, meaning]) => ask(g.tests[name]?.points, question, g.tests[name]?.text || "No figure.", meaning)),
+      ask(r?.quality == null ? null : r.quality_passed ? 2 : 0, "Is it a solid business?", r?.quality == null ? "No figure." : `It passes ${pct(r.quality)} of the value bot's quality checks.`,
+        "The checks look at what it earns on the money put into it, margins, cash, debt, share count and how steady these are."),
+      ask(!priced ? null : r.price < r.low ? 2 : r.price <= r.high ? 1 : 0, "Is the price fair?", priced ? `It costs ${dollars(r.price)}. The estimate of its worth is ${worth(r)}.` : "The value bot has no estimate of its worth.",
+        "A good company bought at too high a price can still lose you money. The estimate is rough and strict.")),
+    !g && el("p", { className: "small muted pad", textContent: "The value bot has no growth figures for this company. It has them for Nasdaq and NYSE companies that report sales in a usable way." }),
+    el("p", { className: "small muted pad", textContent: "Graded by the value bot's rules, which haven't been tested against past results. Not advice to buy or sell." }));
+}
+
+function decideBlock(s) {
+  const pick = el("select", {}, options([["would_buy", "Would buy"], ["bought", "Bought"], ["skipped", "Skipped"]]));
+  const why = el("textarea", { maxLength: 1000, required: true }), change = el("textarea", { maxLength: 1000, required: true });
+  const form = el("form", { className: "lines pad" }, el("label", {}, "Your call", pick), el("label", {}, "Why?", why), el("label", {}, "What would change your mind?", change),
+    el("button", { type: "submit", className: "main", textContent: "Save to journal" }));
+  form.onsubmit = attempt(async () => {
+    await call("POST", "/api/research/journal", { ticker: s.ticker, call: pick.value, why: why.value, change: change.value });
+    why.value = change.value = "";
+    await show(true); toast("Saved to your journal.");
+  });
+  return block("Write it down", form);
+}
+
 function stockPage(d, ticker) {
-  const s = d.stocks.find((x) => x.ticker === ticker), back = el("p", { className: "back" }, el("a", { href: "#research", textContent: "← All research" }));
-  if (!s) { title("Research"); return [back, el("section", { className: "block" }, el("p", { className: "empty", textContent: `You don't hold ${ticker}, so it isn't looked up here.` }))]; }
+  const s = [...d.stocks, ...d.watching].find((x) => x.ticker === ticker), back = el("p", { className: "back" }, el("a", { href: "#research", textContent: "← All research" }));
+  if (!s) { title("Research"); return [back, el("section", { className: "block" }, el("p", { className: "empty", textContent: `Add ${ticker} to your watchlist to look it up.` }))]; }
   title(s.name || s.symbol);
-  const r = s.bot?.result, tile = (k, v) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v })), box = block("What the value bot says", el("div", { className: "pad" }, el("p", { className: "mid" }, verdict(s, d)), r && el("p", { textContent: r.reason })),
-    r && el("dl", { className: "tiles pad" }, tile("Price", dollars(r.price)), tile("Estimated worth", worth(r)), tile("Quality checks passed", r.quality == null ? "–" : pct(r.quality)), tile("Confidence", r.confidence || "–")),
+  const r = s.bot?.result, box = block("What the value bot says", el("div", { className: "pad" }, el("p", { className: "mid" }, verdict(s, d)), r && el("p", { textContent: r.reason })),
     r && s.bot.error && el("p", { className: "small warm pad", textContent: s.bot.error }),
     !s.bot && d.connected && !d.problem && el("div", { className: "pad" }, checkButton([s], `Check ${s.symbol}`)),
     el("p", { className: "small muted pad" }, r?.price_date && `Price from ${day(r.price_date, true)}. `, "An estimate from public filings, not advice. ", r && d.bot_url && !who.demo && outside(`${d.bot_url}/company/${s.ticker}`, "Full report")));
   if (s.bot?.checking) refreshSoon(box);
-  return [back, el("div", { className: "two" }, el("div", {}, d.connected ? box : connectBot(), s.bot && briefBlock(s)),
-    el("div", {}, block("You hold", el("div", { className: "pad" }, el("p", { className: "mid", textContent: usd(s.value) }), s.share != null && el("p", { className: "small muted", textContent: `${pct(s.share)} of your investments` }))), newsBlock(s)))];
+  return [back, el("div", { className: "two" }, el("div", {}, d.connected ? box : connectBot(), beforeBlock(s), decideBlock(s), journalBlock(d, s.ticker), s.bot && briefBlock(s)),
+    el("div", {}, "value" in s && block("You hold", el("div", { className: "pad" }, el("p", { className: "mid", textContent: usd(s.value) }), s.share != null && el("p", { className: "small muted", textContent: `${pct(s.share)} of your investments` }))), newsBlock(s)))];
 }
 
 function importer() {
@@ -568,7 +643,7 @@ async function show(quiet) {
 }
 async function watch() {
   const d = await call("GET", "/api/accounts").catch(() => null);
-  if (d?.sync.busy) pollTimer = setTimeout(watch, 3000); else if (d) show(true);
+  if (d?.sync.busy || (d && editing())) pollTimer = setTimeout(watch, 3000); else if (d) show(true);
 }
 function gate() {
   const fresh = who.new, code = el("input", { autocomplete: "off", required: true, spellcheck: false }), pass = el("input", { type: "password", required: true, minLength: fresh ? 10 : 1, autocomplete: fresh ? "new-password" : "current-password" }), again = el("input", { type: "password", required: true, autocomplete: "new-password" }), wrong = el("p", { className: "bad", attrs: { role: "alert" }, hidden: true });
@@ -591,7 +666,7 @@ async function start() {
   who.signed_in ? await show() : gate();
 }
 $("#out").onclick = attempt(async () => { await call("POST", "/api/logout"); page.replaceChildren(); await start(); });
-$("#sync").onclick = attempt(async () => { await call("POST", "/api/sync"); toast("Checking SnapTrade. It refreshes your accounts about once a day."); setTimeout(() => show(true), 800); });
+$("#sync").onclick = attempt(async () => { await call("POST", "/api/sync"); toast("Checking SnapTrade. It refreshes your accounts about once a day."); setTimeout(() => { if (editing()) watch(); else show(true); }, 800); });
 $("#search").onsubmit = (e) => { e.preventDefault(); const q = e.target.elements[0].value.trim(); e.target.reset(); location.hash = `#transactions${q ? `?${new URLSearchParams({ q })}` : ""}`; };
 addEventListener("hashchange", () => who?.signed_in && show());
 start();

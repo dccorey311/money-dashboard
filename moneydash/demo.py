@@ -86,8 +86,16 @@ def _answer(body, status: int = 200):
 
 def fake_desk() -> research.Desk:
     """A made-up value bot and made-up headlines. Nothing is sent anywhere."""
+    def grown(sales, margin, cash, shares):
+        tests = [["Sales growth", 2 if sales >= .25 else 1 if sales >= .15 else 0, f"{sales:.0%} last year"],
+                 ["Steady growth", 1, f"{sales * .8:.0%} a year over three years"],
+                 ["Profit margin", 2 if margin >= .15 else 1 if margin >= .05 else 0, f"{margin:.0%} of sales, before interest and tax"],
+                 ["Cash left over", 2 if cash >= .1 else 1 if cash > 0 else 0, f"{cash:.0%} of sales, after investment and stock pay"],
+                 ["Few new shares", 2 if shares <= .01 else 1 if shares <= .03 else 0, f"share count {shares:+.1%} in a year"]]
+        return {"growth_1y": sales, "margin": margin, "cash_margin": cash, "share_growth": shares, "tests": tests}
+
     def row(name, verdict, reason, price, low, mid, high, confidence):
-        return {"checking": False, "checked": time.time() - 1500, "error": None, "result": {
+        return {"checking": False, "checked": time.time() - 1500, "error": None, "growth": grown(.18, .21, .12, .004), "result": {
             "name": name, "verdict": verdict, "reason": reason, "price": price, "price_date": date.today().isoformat(), "low": low, "mid": mid, "high": high,
             "quality": 0.8, "quality_passed": True, "confidence": confidence}}
     watching = {"AAPL": row("Example Phone Maker", "Overpriced", "The price is well above the middle estimate.", 262.3, 148.0, 176.0, 205.0, "Medium"),
@@ -109,9 +117,13 @@ def fake_desk() -> research.Desk:
                             for n, t in enumerate(titles.get(symbol, [])))
             return _answer(f'<rss xmlns:sa="https://seekingalpha.com/api/1.0"><channel>{items}</channel></rss>'.encode())
         body = json.loads(request.data) if request.data else {}
+        if request.get_method() == "DELETE":
+            watching.pop(where.rpartition("/")[2], None)
+            return _answer(b"")
         if where == "api/watchlist":
             if body:
-                watching[body["ticker"]] = row("Example Drinks", "Can't value", "Its profits have varied too much to estimate what it's worth.", 47.2, None, None, None, "Low")
+                t = body["ticker"]
+                watching[t] = row("Example Drinks" if t == "CELH" else f"Example company {t}", "Can't value", "Its profits have varied too much to estimate what it's worth.", 47.2, None, None, None, "Low")
             return _answer({"items": [{"ticker": t, **r} for t, r in watching.items()]})
         t = where.rpartition("/")[2]
         if request.method == "POST":
