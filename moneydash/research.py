@@ -113,7 +113,7 @@ class Desk:
             r, g = i.get("result"), i.get("growth") or {}
             out[i["ticker"]] = {"checking": bool(i.get("checking")) and not r, "error": i.get("error"), "checked": i.get("checked"),
                                 "result": {k: r.get(k) for k in RESULT} if r else None,
-                                "growth": {**{k: g.get(k) for k in FIGURES},
+                                "growth": {**{k: g.get(k) for k in FIGURES}, "caution": g.get("caution") or "",
                                            "tests": {n: {"points": p, "text": t} for n, p, t in g.get("tests") or []}} if g else None}
         return out
 

@@ -494,7 +494,7 @@ function briefBlock(stock) {
   return block("Brief from the annual reports", body);
 }
 
-const stockCell = (s) => el("td", { className: "wide" }, el("a", { href: `#research?stock=${s.ticker}` }, el("b", { textContent: s.symbol })), el("small", { textContent: s.name }));
+const stockCell = (s) => el("td", { className: "wide who" }, el("a", { href: `#research?stock=${s.ticker}` }, el("b", { textContent: s.symbol })), el("small", { textContent: s.name }));
 
 function watchBlock(d) {
   const input = el("input", { type: "text", maxLength: 8, placeholder: "Any ticker, like AAPL", required: true, attrs: { "aria-label": "Ticker" } });
@@ -537,14 +537,14 @@ function beforeBlock(s) {
   const r = s.bot?.result, g = s.bot?.growth, tile = (k, v) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }));
   if (!r && !g) return null;
   const grade = (points) => points == null ? ["Not known", "muted"] : [["Caution", "warm"], ["Okay", "muted"], ["Good sign", "good"]][points];
-  const ask = (points, question, answer, meaning) => { const [word, tone] = grade(points); return el("li", { className: "q" }, el("b", { className: `small ${tone}`, textContent: word }),
-    el("div", {}, el("p", {}, el("b", { textContent: question }), ` ${answer}`), el("details", {}, el("summary", { textContent: "What does this mean?" }), meaning))); };
+  const ask = (points, question, answer, meaning, caution) => { const [word, tone] = caution ? ["Check first", "warm"] : grade(points); return el("li", { className: "q" }, el("b", { className: `small ${tone}`, textContent: word }),
+    el("div", {}, el("p", {}, el("b", { textContent: question }), ` ${answer}`), caution && el("p", { className: "warm", textContent: caution }), el("details", {}, el("summary", { textContent: "What does this mean?" }), meaning))); };
   const priced = r?.price != null && r.low != null && r.high != null;
   return block("Before you buy",
     el("dl", { className: "tiles pad" }, tile("Price", dollars(r?.price)), tile("Estimated worth", worth(r)), tile("Sales growth", pct(g?.growth_1y)), tile("Profit margin", pct(g?.margin)),
       tile("Cash left over", pct(g?.cash_margin)), tile("Share count change", pct(g?.share_growth)), tile("Quality checks passed", r?.quality == null ? "–" : pct(r.quality)), tile("Confidence", r?.confidence || "–")),
     el("ul", { className: "rows top" },
-      g && QUESTIONS.map(([name, question, meaning]) => ask(g.tests[name]?.points, question, g.tests[name]?.text || "No figure.", meaning)),
+      g && QUESTIONS.map(([name, question, meaning]) => ask(g.tests[name]?.points, question, g.tests[name]?.text || "No figure.", meaning, name === "Sales growth" && g.caution)),
       ask(r?.quality == null ? null : r.quality_passed ? 2 : 0, "Is it a solid business?", r?.quality == null ? "No figure." : `It passes ${pct(r.quality)} of the value bot's quality checks.`,
         "The checks look at what it earns on the money put into it, margins, cash, debt, share count and how steady these are."),
       ask(!priced ? null : r.price < r.low ? 2 : r.price <= r.high ? 1 : 0, "Is the price fair?", priced ? `It costs ${dollars(r.price)}. The estimate of its worth is ${worth(r)}.` : "The value bot has no estimate of its worth.",

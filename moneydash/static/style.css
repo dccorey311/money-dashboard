@@ -166,3 +166,4 @@ textarea{font:inherit;min-height:64px;padding:8px 10px;border:1px solid var(--ed
 .filters.pad{margin:0}
 @media(max-width:700px){.q{grid-template-columns:minmax(0,1fr)}textarea{font-size:16px}}
 td button{white-space:nowrap}
+td.who{overflow-wrap:break-word}

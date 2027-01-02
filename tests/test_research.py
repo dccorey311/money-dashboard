@@ -219,6 +219,12 @@ def test_value_bot_trouble_is_explained_for_a_watched_stock(make):
     assert r.status_code == 400 and "Can't reach" in r.json["error"]
 
 
+def test_the_value_bots_growth_warning_is_passed_on():
+    item = {"ticker": "KO", "growth": {"growth_1y": 1.3, "caution": "Check this.", "tests": [["Sales growth", 2, "130% in 2026"]]}}
+    got = research.Desk("http://bot", Web({"items": [item]})).checked()["KO"]["growth"]
+    assert got["caution"] == "Check this." and got["tests"]["Sales growth"]["points"] == 2
+
+
 def test_balances_are_not_sent_to_the_value_bot(make):
     web = Web({"items": []})
     make(research.Desk("http://bot", web)).post("/api/research/check", json={"tickers": ["AAPL"]})
